@@ -197,9 +197,30 @@ main { padding: 0 32px 60px; outline: none; min-height: calc(100vh - 60px); }
   background: linear-gradient(110deg, var(--bg-2) 25%, var(--browse-tint));
 }
 .browse-masthead h1 { font-size: 31px; margin: 0; line-height: 1.2; }
+.browse-modes { display: flex; gap: 8px; }
+.browse-modes .ghost { padding: 6px 12px; }
+.browse-modes [aria-current="page"] { color: var(--accent); background: var(--bg-3); }
 .browse-shelf-links { display: flex; gap: 8px; flex-wrap: wrap; }
+.browse-shelf-links[hidden] { display: none; }
 .browse-shelf-links .ghost, .browse-masthead > .ghost { padding: 6px 12px; }
 .browse-masthead > .ghost { margin-left: auto; }
+.browse-filters {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 12px;
+  margin-bottom: 18px;
+}
+.browse-filters label { display: grid; gap: 5px; min-width: 0; }
+.browse-filters label span { color: var(--muted); font-size: 13px; }
+.browse-filters select {
+  width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: 8px;
+  color: var(--text); background: var(--bg-2); padding: 6px 10px;
+}
+.browse-filters select:enabled:hover { border-color: var(--muted); }
+.browse-filters select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.browse-filters select:disabled { color: var(--muted); }
+.browse-filters .ghost { min-height: 36px; justify-content: center; padding: 6px 12px; }
+.browse-filter-error { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.browse-content .discover-unavailable .ghost { margin-inline-start: 10px; }
+.browse-grid { grid-template-columns: repeat(auto-fill, minmax(min(128px, 100%), 1fr)); }
 .home-library { margin-top: 26px; }
 
 /* ---------- 本地片库 ---------- */
@@ -217,7 +238,12 @@ main { padding: 0 32px 60px; outline: none; min-height: calc(100vh - 60px); }
 .card:hover img { transform: scale(1.04); }
 .card .label { margin-top: 8px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .sub { color: var(--muted); font-size: 12px; }
-.card .corner { position: absolute; top: 8px; right: 8px; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, .65); }
+.corner.rating {
+  position: absolute; top: 8px; right: 8px; display: grid; place-items: center;
+  min-width: 32px; height: 21px; padding-inline: 5px; border-radius: 4px;
+  background: #13171b; font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums;
+  text-box: trim-both cap alphabetic;
+}
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255, 255, 255, .2); }
 .progress i { display: block; height: 100%; background: var(--accent); }
 

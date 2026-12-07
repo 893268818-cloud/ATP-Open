@@ -11,7 +11,7 @@ os.environ["HLS_DATA_DIR"] = str(Path(TEMP.name) / "data")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from keke_online import OnlineCatalogError, OnlineTitle  # noqa: E402
+from keke_online import BASE_URL, OnlineCatalogError, OnlineTitle, PublicPage  # noqa: E402
 from resume_store import ResumeStore  # noqa: E402
 from server.main import app  # noqa: E402
 from server.providers import episode_numbers, split_year  # noqa: E402
@@ -150,6 +150,57 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(data["online_error"], "Fixture offline")
         self.assertEqual(data["total"], 1)
         self.assertEqual(data["items"][0]["name"], "谷雨")
+
+    def test_online_catalog_uses_combined_filters_and_source_ratings(self):
+        page = PublicPage()
+        page.feed("""
+            <div class="filter-row-side"><strong>类型:</strong></div>
+            <a class="filter-item" href="/show/1-%E5%89%A7%E6%83%85-%E7%BE%8E%E5%9B%BD--2010_2019-3-1.html">剧情</a>
+            <div class="filter-row-side"><strong>地区:</strong></div>
+            <a class="filter-item" href="/show/1-%E5%89%A7%E6%83%85-%E7%BE%8E%E5%9B%BD--2010_2019-3-1.html">美国</a>
+            <div class="filter-row-side"><strong>年份:</strong></div>
+            <a class="filter-item" href="/show/1-%E5%89%A7%E6%83%85-%E7%BE%8E%E5%9B%BD--2024-3-1.html">2024</a>
+            <a class="filter-item filter-item-active" href="/show/1-%E5%89%A7%E6%83%85-%E7%BE%8E%E5%9B%BD--2010_2019-3-1.html">10年代</a>
+            <div class="module-box-inner">
+              <a class="v-item" href="/detail/101.html"><div class="v-item-top-left"><span>豆瓣:8.4分</span></div>
+                <div class="v-item-title">有评分</div><div class="v-item-bottom">正片</div></a>
+              <a class="v-item" href="/detail/102.html"><div class="v-item-title">没有评分</div></a>
+              <a class="v-item" href="/detail/103.html"><div class="v-item-top-left"><span>豆瓣:0.0分</span></div>
+                <div class="v-item-title">评分未公布</div></a>
+            </div>
+            <a class="page-item-prev" href="/show/1-%E5%89%A7%E6%83%85-%E7%BE%8E%E5%9B%BD--2010_2019-3-1.html">上一页</a>
+        """)
+        with patch("keke_online.public_page", return_value=page) as request:
+            response = self.client.get("/api/online/catalog/movies", params={
+                "genre": "剧情", "region": "美国", "year": "2010_2019", "page": 2,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(request.call_args.args[0], BASE_URL + "show/1-%E5%89%A7%E6%83%85-%E7%BE%8E%E5%9B%BD--2010_2019-3-2.html")
+        data = response.json()
+        self.assertEqual(data["filters"], {
+            "genre": [["剧情", "剧情"]], "region": [["美国", "美国"]], "year": [["2024", "2024"], ["2010_2019", "10年代"]],
+        })
+        self.assertEqual([(item["name"], item["rating"]) for item in data["items"]],
+                         [("有评分", 8.4), ("没有评分", None), ("评分未公布", None)])
+        self.assertTrue(data["has_previous"])
+        self.assertFalse(data["has_next"])
+
+    def test_online_catalog_keeps_available_filters_when_results_are_empty(self):
+        page = PublicPage()
+        page.feed("""
+          <div class="filter-row-side">类型：</div>
+          <a class="filter-item" href="/show/6-都市----3-1.html">都市</a>
+          <div class="module-box-inner"></div><div class="pagenation-box"></div>
+        """)
+        with patch("keke_online.public_page", return_value=page):
+            response = self.client.get("/api/online/catalog/shorts", params={"genre": "都市"})
+            unsupported = self.client.get("/api/online/catalog/shorts", params={"genre": "都市", "region": "美国"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(unsupported.status_code, 422, unsupported.text)
+        self.assertEqual(response.json(), {
+            "items": [], "filters": {"genre": [["都市", "都市"]], "region": [], "year": []},
+            "has_previous": False, "has_next": False,
+        })
 
     # ---------- 播放 ----------
 

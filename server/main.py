@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from keke_online import BASE_URL, OnlineCatalogError, OnlineDetails, online_details, recommendations, search_titles
+from keke_online import BASE_URL, OnlineCatalogError, OnlineDetails, catalog_page, online_details, recommendations, search_titles
 from media_catalog import MediaItem
 from resume_store import ResumeStore
 
@@ -141,6 +141,25 @@ def online_search(q: str = Query(min_length=1, max_length=80), limit: int = Quer
     except OnlineCatalogError as exc:
         raise HTTPException(502, str(exc)) from exc
     return [asdict(item) for item in matches[:limit]]
+
+
+@app.get("/api/online/catalog/{category}")
+def online_catalog(
+    category: Literal["movies", "series", "anime", "variety", "shorts"],
+    genre: str = Query("", max_length=40),
+    region: str = Query("", max_length=40),
+    year: str = Query("", max_length=40),
+    page: int = Query(1, ge=1, le=10000),
+):
+    """返回分类影片、片源提供的筛选选项和翻页状态。"""
+    try:
+        result = catalog_page(category, genre, region, year, page)
+    except OnlineCatalogError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    for key, value in (("genre", genre), ("region", region), ("year", year)):
+        if value and not any(option == value for option, _ in result.filters[key]):
+            raise HTTPException(422, "片源未提供所选筛选条件，请清空后重试。")
+    return asdict(result)
 
 
 @app.get("/api/online/titles/{work_id}")

@@ -68,13 +68,19 @@ async function titleDetail(id, fresh = false) {
 
 /* ============ 卡片与悬停预览 ============ */
 
+function ratingBadge(rating, label = "评分") {
+  if (!Number.isFinite(rating) || rating <= 0) return null;
+  const score = rating.toFixed(1);
+  return h("span", { class: "corner rating", role: "img", "aria-label": `${label} ${score} 分`, title: `${label} ${score} 分` }, score);
+}
+
 function posterCard(item, { progress } = {}) {
   const sub = [item.year, SEARCH_KINDS[item.search_kind] || kindName(item.kind), item.kind === "series" ? `${item.episode_count} 集` : null]
     .filter(Boolean).join(" · ");
   const card = h("a", { class: "card", href: `#/title/${item.id}` },
     h("div", { class: "poster" },
       h("img", { src: item.poster, alt: "", loading: "lazy" }),
-      item.rating ? h("span", { class: "corner rating" }, item.rating.toFixed(1)) : null,
+      ratingBadge(item.rating),
       progress != null ? h("div", { class: "progress" }, h("i", { style: `width:${progress}%` })) : null),
     h("div", { class: "label" }, item.name),
     h("div", { class: "sub" }, sub));
@@ -193,10 +199,11 @@ function onlinePath(item, { q, from, back } = {}) {
   return `#/online/${item.id}?${params}`;
 }
 
-function onlineArt(item, loading = "eager") {
-  return h("span", { class: "online-art", "aria-hidden": "true" }, item.poster ? h("img", {
+function onlineArt(item, loading = "eager", showRating = true) {
+  const badge = showRating ? ratingBadge(item.rating, "豆瓣评分（片源提供）") : null;
+  return h("span", { class: "online-art", "aria-hidden": badge ? null : "true" }, item.poster ? h("img", {
     src: item.poster, alt: "", loading, decoding: "async", onerror: (e) => { e.currentTarget.hidden = true; },
-  }) : null);
+  }) : null, badge);
 }
 
 function keywordHighlight(text, query) {
@@ -352,7 +359,7 @@ const search = {
   onlineOption(item, q) {
     const el = h("div", { class: "suggest-item online-suggestion", onclick: () => {
       if (this.input.value.trim() === q) this.choose(item, true);
-    } }, onlineArt(item), h("div", {},
+    } }, onlineArt(item, "eager", false), h("div", {},
       h("div", { class: "name" }, keywordHighlight(item.name, q),
         MATCH_NAMES[item.matched] ? h("span", { class: "badge" }, MATCH_NAMES[item.matched]) : null),
       h("div", { class: "meta" }, [item.category, ...item.tags.slice(0, 2)].filter(Boolean).join(" · "))));
@@ -375,7 +382,7 @@ const search = {
 
   showOnlinePreview(item) {
     this.preview.replaceChildren(h("div", { class: "online-preview" },
-      h("div", { class: "online-preview-head" }, onlineArt(item),
+      h("div", { class: "online-preview-head" }, onlineArt(item, "eager", false),
         h("div", {}, h("h4", {}, item.name),
           h("div", { class: "muted" }, [item.category, ...item.tags.slice(0, 2)].filter(Boolean).join(" · ")))),
       item.overview ? h("p", {}, item.overview) : null,
@@ -526,7 +533,7 @@ function movieSpotlight(items) {
   const stage = h("div", { class: "spotlight-stage" });
   const picks = items.map((item, index) => h("button", {
     class: "spotlight-pick", "aria-pressed": "false", onclick: () => select(index),
-  }, onlineArt(item), h("span", {}, item.name)));
+  }, onlineArt(item, "eager", false), h("span", {}, item.name)));
 
   function select(index) {
     if (selected === index) return;
@@ -565,11 +572,15 @@ const shelfResize = new ResizeObserver((entries) => {
   for (const { target } of entries) shelfScrollControls.get(target)?.();
 });
 
+function onlinePosterCard(item, from, back) {
+  return h("a", { class: "recommendation-card", href: onlinePath(item, { from, back }), title: item.name },
+    onlineArt(item, "lazy"), h("div", { class: "recommendation-name" }, item.name),
+    item.status ? h("div", { class: "recommendation-status muted" }, item.status) : null);
+}
+
 function recommendationShelf(label, items, from, category) {
-  const posters = h("div", { class: "recommendation-list", "aria-label": label }, items.map((item) =>
-    h("a", { class: "recommendation-card", href: onlinePath(item, { from }), title: item.name },
-      onlineArt(item, "lazy"), h("div", { class: "recommendation-name" }, item.name),
-      item.status ? h("div", { class: "recommendation-status muted" }, item.status) : null)));
+  const posters = h("div", { class: "recommendation-list", "aria-label": label },
+    items.map((item) => onlinePosterCard(item, from)));
   const shift = (direction) => posters.scrollBy({ left: direction * Math.max(160, posters.clientWidth - 160), behavior: "smooth" });
   const previous = h("button", { class: "shelf-arrow", "aria-label": `${label}上一组`, disabled: true,
     onclick: () => shift(-1) }, "‹");
@@ -589,22 +600,92 @@ function recommendationShelf(label, items, from, category) {
       category ? h("a", { href: `#/browse/${category}` }, `更多${browseCategories[category]} ›`) : null, controls), posters);
 }
 
-async function renderBrowse(category) {
+const browseFilterNames = { region: "国家/地区", genre: "类型", year: "年份" };
+const browseFilterOptions = new Map();
+
+async function renderBrowse(category, params) {
   const label = browseCategories[category];
   document.title = `${label} · ATP`;
+  const base = `#/browse/${category}`;
+  const requestedHash = location.hash;
+  const state = Object.fromEntries(Object.keys(browseFilterNames).map((key) => [key, params.get(key) || ""]));
+  const page = Math.min(10000, Math.max(1, Math.floor(Number(params.get("page"))) || 1));
+  const filtered = Object.values(state).some(Boolean);
+  const library = params.get("library") === "1" || filtered || page > 1;
+  const libraryLink = (patch = {}) => {
+    const query = new URLSearchParams(Object.entries({ library: "1", ...state, ...patch }).filter(([, value]) => value));
+    return `${base}?${query}`;
+  };
   const sections = h("div", { class: "browse-content" });
-  const links = h("nav", { class: "browse-shelf-links", "aria-label": `${label}推荐分组` });
+  const links = h("nav", { class: "browse-shelf-links", "aria-label": `${label}推荐分组`, hidden: true });
+  const pendingOptions = browseFilterOptions.get(category);
+  const activeFilter = document.activeElement?.closest(`[data-browse-category="${category}"] select`)?.name;
+  const controls = Object.keys(browseFilterNames).map((key) => h("select", {
+    name: key, disabled: true, onchange: (event) => { location.hash = libraryLink({ [key]: event.target.value }); },
+  }, h("option", {}, state[key] || "全部")));
+  const filters = h("section", { class: "browse-filters", "aria-label": "在线片库筛选" },
+    Object.values(browseFilterNames).map((name, index) => h("label", {}, h("span", {}, name), controls[index])),
+    h("button", { class: "ghost", disabled: !filtered, onclick: () => { location.hash = `${base}?library=1`; } }, "清空筛选"));
   const localKind = { movies: "movie", series: "series" }[category];
-  view.replaceChildren(h("div", { class: `discover-layout browse-page browse-${category}` },
-    h("header", { class: "browse-masthead" }, h("h1", {}, label), links,
-      localKind ? h("a", { class: "ghost", href: `#/search?kind=${localKind}` }, `本地${label}`) : null), sections));
-  await loadRecommendations(sections, category, (shelves) => {
-    const groups = shelves.map((shelf) => recommendationShelf(shelf.title, shelf.items, category));
-    links.replaceChildren(...shelves.map((shelf, index) => h("button", { class: "ghost",
-      onclick: () => groups[index].scrollIntoView({ behavior: "smooth", block: "start" }),
-    }, shelf.title)));
-    return groups;
-  });
+  view.replaceChildren(h("div", { class: `discover-layout browse-page browse-${category}`, "data-browse-category": category },
+    h("header", { class: "browse-masthead" }, h("h1", {}, label),
+      h("nav", { class: "browse-modes", "aria-label": `${label}浏览方式` },
+        h("a", { class: "ghost", href: base, "aria-current": library ? null : "page" }, "推荐"),
+        h("a", { class: "ghost", href: libraryLink(page > 1 ? { page } : {}), "aria-current": library ? "page" : null }, "影片库")),
+      localKind ? h("a", { class: "ghost", href: `#/search?kind=${localKind}` }, `本地${label}`) : null),
+    filters, links, sections));
+
+  function showFilters(options) {
+    for (const control of controls) {
+      const choices = options[control.name] || [];
+      const current = state[control.name];
+      control.replaceChildren(h("option", { value: "" }, choices.length || current ? "全部" : "片源未提供"),
+        ...choices.map(([value, text]) => h("option", { value }, text)),
+        current && !choices.some(([value]) => value === current) ? h("option", { value: current }, `${current}（不可用）`) : null);
+      control.value = current;
+      control.disabled = !choices.length && !current;
+    }
+  }
+  if (pendingOptions) {
+    showFilters(pendingOptions);
+    controls.find((control) => control.name === activeFilter)?.focus({ preventScroll: true });
+  }
+
+  if (library) {
+    sections.replaceChildren(h("div", { class: "discover-loading skeleton", role: "status" }, "正在加载影片库…"));
+  } else {
+    loadRecommendations(sections, category, (shelves) => {
+      const groups = shelves.map((shelf) => recommendationShelf(shelf.title, shelf.items, category));
+      links.replaceChildren(...shelves.map((shelf, index) => h("button", { class: "ghost",
+        onclick: () => groups[index].scrollIntoView({ behavior: "smooth", block: "start" }),
+      }, shelf.title)));
+      links.hidden = false;
+      return groups;
+    });
+  }
+
+  try {
+    const query = new URLSearchParams(Object.entries({ ...state, page }).filter(([, value]) => value));
+    const data = await api(`/api/online/catalog/${category}?${query}`);
+    if (!sections.isConnected || location.hash !== requestedHash) return;
+    browseFilterOptions.set(category, data.filters);
+    showFilters(data.filters);
+    if (!library) return;
+    const back = libraryLink(page > 1 ? { page } : {});
+    sections.replaceChildren(
+      data.items.length ? h("div", { class: "grid browse-grid" }, data.items.map((item) => onlinePosterCard(item, category, back))) :
+        h("p", { class: "empty", role: "status" }, "没有符合条件的影片，可调整筛选条件。"),
+      data.has_previous || data.has_next ? h("nav", { class: "search-pages", "aria-label": "影片库分页" },
+        data.has_previous ? h("a", { class: "ghost", href: libraryLink(page > 2 ? { page: page - 1 } : {}) }, "上一页") : null,
+        h("span", { class: "muted" }, `第 ${page} 页`),
+        data.has_next && page < 10000 ? h("a", { class: "ghost", href: libraryLink({ page: page + 1 }) }, "下一页") : null) : null);
+  } catch (error) {
+    if (!sections.isConnected || location.hash !== requestedHash) return;
+    const message = h("div", { class: library ? "discover-unavailable" : "browse-filter-error muted", role: "status" },
+      h("span", {}, error.message || "在线片库暂时无法加载。"), h("button", { class: "ghost", onclick: route }, "重试"));
+    if (library) sections.replaceChildren(message);
+    else filters.after(message);
+  }
 }
 
 function rail(title, items, more) {
@@ -708,11 +789,11 @@ async function renderOnlineTitle(id, params) {
   const name = params.get("name") || "";
   const q = params.get("q") || name;
   const from = params.get("from");
-  const searchBack = params.get("back");
+  const returnPath = params.get("back");
   const fromCategory = Object.hasOwn(browseCategories, from);
   const back = from === "home" ? ["返回首页", "#/"] : fromCategory ?
-    [`返回${browseCategories[from]}`, `#/browse/${from}`] :
-    ["返回搜索", searchBack?.startsWith("#/search?") ? searchBack : `#/search?${new URLSearchParams({ q })}`];
+    [`返回${browseCategories[from]}`, returnPath?.startsWith(`#/browse/${from}?`) ? returnPath : `#/browse/${from}`] :
+    ["返回搜索", returnPath?.startsWith("#/search?") ? returnPath : `#/search?${new URLSearchParams({ q })}`];
   const content = h("div", {}, h("div", { class: "online-detail-loading", role: "status" }, "正在加载剧集详情…"));
   view.replaceChildren(h("article", { class: "online-title" },
     h("a", { class: "online-back", href: back[1] }, `← ${back[0]}`), content));
@@ -1025,7 +1106,7 @@ async function route() {
   scrollTo(0, 0);
   try {
     if (!parts.length) await renderHome();
-    else if (parts[0] === "browse" && Object.hasOwn(browseCategories, parts[1])) await renderBrowse(parts[1]);
+    else if (parts[0] === "browse" && Object.hasOwn(browseCategories, parts[1])) await renderBrowse(parts[1], params);
     else if (parts[0] === "search") await renderSearch(params);
     else if (parts[0] === "title") await renderTitle(Number(parts[1]));
     else if (parts[0] === "online") await renderOnlineTitle(Number(parts[1]), params);
