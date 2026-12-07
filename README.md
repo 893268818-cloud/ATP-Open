@@ -18,6 +18,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Setup HLS Player.ps1"
 
 构建产物位于 `dist\ATP.exe`。初始化需要联网安装 Python 依赖，也会下载并校验固定版本的 mpv。用法和项目结构见[项目文档](server/README.md)。
 
+Windows x64 的 Python 3.13 构建使用带校验值的 [wheel 下载清单](requirements-windows-x64.txt)。更新 `requirements-build.txt` 后，在此环境运行 `tools/lock_build_wheels.py` 重新生成清单。
+
 在 Git 工作副本中运行 `tools/build-public-installer.ps1`，可以从当前提交生成公开安装器。
 
 ## 许可证

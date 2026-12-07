@@ -35,9 +35,19 @@ try {
         }
     }
 
-    & $venvPython -B -m pip --disable-pip-version-check --no-cache-dir install -r (Join-Path $root $requirementsFile)
+    $useLockedWheels = $false
+    if ($BuildDependencies) {
+        & $venvPython -B -c "import sys, sysconfig; sys.exit(0 if sys.version_info[:2] == (3, 13) and sysconfig.get_platform() == 'win-amd64' else 1)"
+        $useLockedWheels = $LASTEXITCODE -eq 0
+    }
+    $pipOptions = @('--disable-pip-version-check', 'install', '--timeout', '60', '--retries', '8')
+    if ($useLockedWheels) {
+        $requirementsFile = 'requirements-windows-x64.txt'
+        $pipOptions += @('--no-index', '--require-hashes', '--only-binary=:all:')
+    }
+    & $venvPython -B -m pip @pipOptions -r (Join-Path $root $requirementsFile)
     if ($LASTEXITCODE -ne 0) {
-        throw 'Could not install the Python dependencies.'
+        throw 'Could not download or install the Python dependencies. Run setup again to retry.'
     }
 
     if (!(Test-Path -LiteralPath $mpvExe -PathType Leaf)) {
