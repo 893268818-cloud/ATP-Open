@@ -214,6 +214,9 @@ const search = {
 
   init() {
     const { input } = this;
+    const mac = navigator.platform.startsWith("Mac");
+    $("#search-shortcut").textContent = mac ? "⌘ K" : "Ctrl K";
+    input.setAttribute("aria-keyshortcuts", mac ? "Meta+K /" : "Control+K /");
     const inputChanged = (event) => {
       this.close();
       if (!event.isComposing) this.timer = setTimeout(() => this.fetch(), 120);
@@ -302,7 +305,9 @@ const search = {
       } else if (!data.items.length && !data.online?.length && !data.localError) {
         rows.push(h("div", { class: "suggest-empty" }, `没有找到「${q}」。`,
           data.suggestion ? h("span", {}, " 你要找的是 ",
-            h("a", { onclick: () => this.setQuery(data.suggestion) }, data.suggestion), "？") : null));
+            this.register(h("button", { type: "button", class: "suggest-correction",
+              onclick: () => this.setQuery(data.suggestion) }, data.suggestion),
+            { key: "correction", correction: data.suggestion }), "？") : null));
       }
       rows.push(this.register(h("button", { class: "suggest-all", onclick: () => this.submit() },
         "查看全部搜索结果 →"), { key: "all-results" }));
@@ -412,6 +417,7 @@ const search = {
       const option = this.keyboardChoice ? this.options[this.active] : null;
       if (option?.item) this.choose(option.item, option.onlineTitle);
       else if (option?.term) this.setQuery(option.term, true);
+      else if (option?.correction) this.setQuery(option.correction);
       else this.submit();
     } else if (e.key === "Escape") {
       if (!this.box.hidden) this.close(); else this.input.blur();
@@ -554,6 +560,11 @@ function movieSpotlight(items) {
     picks.length > 1 ? h("div", { class: "spotlight-picks", "aria-label": "切换推荐电影" }, picks) : null);
 }
 
+const shelfScrollControls = new WeakMap();
+const shelfResize = new ResizeObserver((entries) => {
+  for (const { target } of entries) shelfScrollControls.get(target)?.();
+});
+
 function recommendationShelf(label, items, from, category) {
   const posters = h("div", { class: "recommendation-list", "aria-label": label }, items.map((item) =>
     h("a", { class: "recommendation-card", href: onlinePath(item, { from }), title: item.name },
@@ -571,7 +582,8 @@ function recommendationShelf(label, items, from, category) {
     next.disabled = posters.scrollLeft >= overflow - 2;
   }
   posters.addEventListener("scroll", syncControls, { passive: true });
-  requestAnimationFrame(syncControls);
+  shelfScrollControls.set(posters, syncControls);
+  shelfResize.observe(posters);
   return h("section", { class: "recommendation-shelf" },
     h("header", { class: "shelf-heading" }, h("h2", {}, label),
       category ? h("a", { href: `#/browse/${category}` }, `更多${browseCategories[category]} ›`) : null, controls), posters);
@@ -735,6 +747,16 @@ function renderOnlineEpisodes(content, title, selectLine) {
   };
   const playButton = episodes.length ? h("button", { class: "primary", onclick: () => play(startIndex) },
     `▶ ${resumeIndex >= 0 ? "继续播放" : "播放"}${episodes[startIndex].episode ? ` ${episodes[startIndex].episode}` : ""}`) : null;
+  const canDownload = episodes.length && window.desktopBridge;
+  const downloadPicker = canDownload && episodes.length > 1 ? h("select", {
+    "aria-label": "要下载的剧集",
+  }, episodes.map((item, index) => h("option", {
+    value: String(index), selected: index === startIndex,
+  }, item.episode || "正片"))) : null;
+  const downloadButton = canDownload ? h("button", { class: "ghost", onclick: () => {
+    const index = downloadPicker ? Number(downloadPicker.value) : startIndex;
+    desktop.send("download-online", { ref: title.playback_ref, line: title.line_id, index });
+  } }, downloadPicker ? "下载所选集" : `下载 ${episodes[startIndex].episode || "正片"}`) : null;
   const sourceLink = h("a", { class: "ghost", href: title.source_url, rel: "noopener noreferrer" }, "打开来源网页");
   const credits = [["导演", title.director], ["主演", title.cast], ["首映", title.release]];
   const hero = h("section", { class: "online-detail-card" }, onlineArt(title),
@@ -745,7 +767,7 @@ function renderOnlineEpisodes(content, title, selectLine) {
       title.overview ? h("div", { class: "online-synopsis" }, h("h2", {}, "剧情简介"), h("p", {}, title.overview)) : null,
       h("dl", { class: "online-credits" }, credits.filter(([, value]) => value && value !== "未知").flatMap(([label, value]) =>
         [h("dt", {}, label), h("dd", {}, value)])),
-      playButton ? h("div", { class: "online-detail-actions" }, playButton, sourceLink) :
+      playButton ? h("div", { class: "online-detail-actions" }, playButton, downloadPicker ? null : downloadButton, sourceLink) :
         h("div", { class: "online-unavailable" }, h("p", { class: "muted", role: "status" }, "当前片源暂无可播放剧集。"),
           sourceLink)));
   if (!episodes.length) {
@@ -764,6 +786,8 @@ function renderOnlineEpisodes(content, title, selectLine) {
     switchingLine = true;
     linePicker.disabled = true;
     playButton.disabled = true;
+    if (downloadButton) downloadButton.disabled = true;
+    if (downloadPicker) downloadPicker.disabled = true;
     grid.inert = true;
     lineStatus.textContent = "正在切换线路…";
     lineStatus.hidden = false;
@@ -775,6 +799,8 @@ function renderOnlineEpisodes(content, title, selectLine) {
       linePicker.disabled = false;
       linePicker.value = title.line_id;
       playButton.disabled = false;
+      if (downloadButton) downloadButton.disabled = false;
+      if (downloadPicker) downloadPicker.disabled = false;
       grid.inert = false;
       lineStatus.textContent = error.message || "切换线路失败，请重试。";
     }
@@ -796,7 +822,8 @@ function renderOnlineEpisodes(content, title, selectLine) {
   });
   content.replaceChildren(hero, h("section", { class: "episodes online-episodes" },
     h("header", {}, h("h2", {}, "选集"), h("span", { class: "muted" }, `${episodes.length} 集可选`),
-      lineControl, episodes.length > 10 ? filter : null),
+      lineControl, episodes.length > 10 ? filter : null,
+      downloadPicker ? h("div", { class: "online-download-picker" }, downloadPicker, downloadButton) : null),
     lineStatus, grid, message));
 }
 
@@ -832,6 +859,7 @@ async function renderTitle(id) {
   drawSeason();
 
   const started = d.episodes.some((e) => e.seconds > 0);
+  const clearStatus = h("p", { class: "muted", role: "status", hidden: true });
   view.replaceChildren(
     h("section", { class: "detail" },
       h("div", { class: "hero-bg", style: `background-image:url("${d.backdrop || d.poster}")` }),
@@ -848,33 +876,62 @@ async function renderTitle(id) {
           h("div", { class: "cta" },
             d.resume ? h("button", { class: "primary", onclick: () => openPlayer(d.resume.episode_id) },
               `▶ ${started ? "继续播放" : "播放"}${d.resume.label ? " " + d.resume.label : ""}`) : null,
-            started ? h("button", { class: "ghost", onclick: async () => {
-              await api(`/api/titles/${d.id}/progress`, { method: "DELETE" }); route();
-            } }, "清除进度") : null)))),
+            started ? h("button", { class: "ghost", onclick: async (event) => {
+              const button = event.currentTarget;
+              button.disabled = true;
+              try {
+                await api(`/api/titles/${d.id}/progress`, { method: "DELETE" });
+                if (location.hash === pageHash) route();
+              } catch (error) {
+                clearStatus.textContent = error.message;
+                clearStatus.hidden = false;
+                button.disabled = false;
+              }
+            } }, "清除进度") : null),
+          clearStatus))),
     d.kind === "series" ? h("section", { class: "episodes" }, h("div", { class: "row" }, h("h2", {}, "选集"), tabs, grid)) : null);
 }
 
 async function renderSources() {
   const list = h("div");
-  const msg = h("div", { class: "form-msg" });
+  const msg = h("div", { class: "form-msg", role: "status" });
   let poll = 0;
+
+  function sourceMessage(text, error = false) {
+    msg.className = error ? "form-msg error" : "form-msg";
+    msg.textContent = text;
+  }
+
+  async function changeSource(button, path, method, success) {
+    button.disabled = true;
+    try {
+      await api(path, { method });
+      titleCache.clear();
+      sourceMessage(success);
+      await refresh();
+    } catch (error) {
+      sourceMessage(error.message, true);
+      button.disabled = false;
+    }
+  }
 
   async function refresh() {
     const sources = await api("/api/sources");
     list.replaceChildren(...(sources.length ? sources.map((s) => h("div", { class: "source" },
       h("div", {}, h("strong", {}, s.name), h("span", { class: "badge" }, s.kind === "folder" ? "文件夹" : "M3U")),
       h("div", { class: "actions" },
-        h("button", { class: "ghost", onclick: async () => { await api(`/api/sources/${s.id}/scan`, { method: "POST" }); refresh(); } }, "重新扫描"),
-        h("button", { class: "ghost", onclick: async () => {
+        h("button", { class: "ghost", onclick: (event) =>
+          changeSource(event.currentTarget, `/api/sources/${s.id}/scan`, "POST", "已开始重新扫描。") }, "重新扫描"),
+        h("button", { class: "ghost", onclick: (event) => {
           if (!confirm(`移除「${s.name}」？只会从片库移除索引，不会删除任何文件。`)) return;
-          await api(`/api/sources/${s.id}`, { method: "DELETE" }); titleCache.clear(); refresh();
+          changeSource(event.currentTarget, `/api/sources/${s.id}`, "DELETE", "已从片库移除。");
         } }, "移除")),
       h("div", {},
         h("span", { class: `status ${s.status}` }, { ready: `已索引 ${s.item_count} 个条目`, scanning: "扫描中…", pending: "等待扫描", error: s.message || "扫描失败" }[s.status]),
         h("div", { class: "path" }, s.path)))) : [h("p", { class: "muted" }, "还没有片源。")]));
     clearTimeout(poll);
     if (sources.some((s) => s.status === "scanning" || s.status === "pending") && location.hash.startsWith("#/sources")) {
-      poll = setTimeout(refresh, 800);
+      poll = setTimeout(() => refresh().catch((error) => sourceMessage(error.message, true)), 800);
     }
   }
 
@@ -882,9 +939,8 @@ async function renderSources() {
     h("button", { class: "primary", onclick: () => desktop.send("add-source", { kind: "folder" }) }, "＋ 添加视频文件夹…"),
     h("button", { class: "ghost", onclick: () => desktop.send("add-source", { kind: "playlist" }) }, "＋ 添加 M3U 片库…"));
   window.desktopSourceMessage = (text, error) => {
-    msg.className = error ? "form-msg error" : "form-msg";
-    msg.textContent = text;
-    refresh();
+    sourceMessage(text, error);
+    refresh().catch((failure) => sourceMessage(failure.message, true));
   };
 
   view.replaceChildren(h("section", { class: "sources" },
@@ -912,9 +968,18 @@ const desktop = {
   },
 };
 
+function enableDownloads() {
+  const downloads = $("#downloads");
+  downloads.hidden = false;
+  downloads.addEventListener("click", () => desktop.send("downloads"));
+}
+if (window.desktopBridge) enableDownloads();
+else document.addEventListener("atp-desktop-ready", enableDownloads, { once: true });
+
 /** 交给内置 mpv 播放器（支持 MKV / HEVC 等全部格式）。 */
 function openPlayer(episodeId) {
   hideHover();
+  search.close();
   desktop.send("play", { episode: episodeId });
 }
 
@@ -942,6 +1007,8 @@ async function route() {
   const params = new URLSearchParams(query);
 
   hideHover();
+  search.close();
+  shelfResize.disconnect();
   document.title = "ATP";
   const activeCategory = parts[0] === "browse" ? parts[1] : parts[0] === "online" ? params.get("from") : null;
   document.querySelectorAll("[data-nav]").forEach((a) => {

@@ -126,6 +126,9 @@ class PublicPage(HTMLParser):
         self.fields.append((self.div_depth, chunks))
 
     def handle_starttag(self, tag, attributes):
+        if tag == "br":
+            self.handle_data(" ")
+            return
         attrs = dict(attributes)
         classes = (attrs.get("class") or "").split()
         if tag == "input" and attrs.get("name") == "t" and attrs.get("type") == "hidden":
@@ -273,6 +276,12 @@ def _field(fields, name):
     return _text(fields.get(name, [[]])[0])
 
 
+def _overview(fields, name):
+    """把来源简介里的转义换行标签还原为文字分隔。"""
+    text = _field(fields, name)
+    return " ".join(re.sub(r"<br\s*/?>", " ", text, flags=re.I).split())
+
+
 def recommendations(category: str) -> tuple[RecommendationShelf, ...]:
     return _cached(("recommendations", category), lambda: _recommendations(category), ttl=300)
 
@@ -388,7 +397,7 @@ def _search_page(query: str, token: str, client) -> list[OnlineTitle]:
         if detail and title:
             tags = tuple(part.strip() for part in re.split(r"[/,，]", _field(fields, "tags")) if part.strip())
             items.append(OnlineTitle(
-                detail[1], title, link["poster"], _field(fields, "desc"), tags,
+                detail[1], title, link["poster"], _overview(fields, "desc"), tags,
                 _field(fields, "search-result-item-header"), _field(fields, "actors"),
             ))
     return items
@@ -446,7 +455,7 @@ def _details(show: MediaItem, work_id: str) -> OnlineDetails:
         rows[label.strip()] = value.strip()
     title = OnlineTitle(
         id=work_id, name=page.detail["name"] or show.title, poster=page.detail["poster"],
-        overview=_field(fields, "detail-desc"), tags=tuple(filter(None, map(_text, page.detail_tags))),
+        overview=_overview(fields, "detail-desc"), tags=tuple(filter(None, map(_text, page.detail_tags))),
         cast=rows.get("演员", ""), director=rows.get("导演", ""),
         release=rows.get("首映", ""), status=rows.get("备注", ""),
     )

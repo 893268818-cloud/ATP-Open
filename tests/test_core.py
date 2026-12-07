@@ -159,7 +159,7 @@ class ProviderTests(unittest.TestCase):
         page = keke_online.PublicPage()
         page.feed(
             '<div class="detail-pic"><img data-original="/vod1/poster.webp" alt="云海"></div>'
-            '<div class="detail-desc"><p>这是剧情简介。</p></div>'
+            '<div class="detail-desc"><p>这是剧情简介。&lt;BR /&gt;第一段<br>第二段 A &amp; B</p></div>'
             '<a class="detail-tags-item">2026</a><a class="detail-tags-item">悬疑</a>'
             '<div class="detail-info-row"><div>导演:</div><div><a>张导</a></div></div>'
         )
@@ -170,7 +170,7 @@ class ProviderTests(unittest.TestCase):
                 keke_online.episodes_for(show)
 
         self.assertEqual(info.title.name, "云海")
-        self.assertEqual(info.title.overview, "这是剧情简介。")
+        self.assertEqual(info.title.overview, "这是剧情简介。 第一段 第二段 A & B")
         self.assertEqual(info.title.poster, f"{keke_online.POSTER_BASE}vod1/poster.webp")
         self.assertEqual(info.title.tags, ("2026", "悬疑"))
         self.assertEqual(info.title.director, "张导")

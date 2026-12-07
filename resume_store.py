@@ -36,11 +36,18 @@ class ResumeStore:
     def save(self, url: str, position: float):
         if not math.isfinite(position) or position < 0:
             return
+        self._write_positions(((url, position),))
+
+    def reset(self, urls: Iterable[str]):
+        """将进度显式写为零，防止读取时回退到历史地址。"""
+        self._write_positions((url, 0) for url in urls)
+
+    def _write_positions(self, positions: Iterable[tuple[str, float]]):
         with closing(self._connect()) as db, db:
-            db.execute(
+            db.executemany(
                 "INSERT INTO progress (media_key, seconds) VALUES (?, ?) "
                 "ON CONFLICT(media_key) DO UPDATE SET seconds = excluded.seconds",
-                (self._key(url), position),
+                ((self._key(url), position) for url, position in positions),
             )
 
     def _connect(self):

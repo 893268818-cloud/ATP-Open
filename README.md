@@ -1,12 +1,41 @@
 # ATP
 
-ATP 是 Windows x64 桌面视频播放器，支持搜索、分类、选集、续播和线路切换。
+ATP 是桌面视频播放器，支持搜索、分类、选集、续播和线路切换。在线搜索使用可可影视，也支持添加本地文件夹和 M3U 片库。
 
-## 下载运行
+## macOS
 
-打开 [最新发布](https://github.com/893268818-cloud/ATP-Open/releases/latest)，下载并运行 `ATP-Setup.exe`。首次安装需要联网下载固定版本的依赖并在当前电脑上生成 `ATP.exe`。安装完成后，可以从 Windows 开始菜单启动 ATP。片库和续播记录保存在 `%LOCALAPPDATA%\ATP`。
+在 [最新发布](https://github.com/893268818-cloud/ATP-Open/releases/latest) 下载对应的安装镜像。应用需要 macOS 14 或更新版本。
 
-## 从源码重建
+| Mac 处理器 | 安装镜像 |
+| --- | --- |
+| Apple 芯片 | 文件名包含 `macOS-arm64` |
+| Intel 处理器 | 文件名包含 `macOS-x86_64` |
+
+打开镜像后，把 `ATP.app` 拖进「应用程序」。在终端用当前架构的 Homebrew 安装播放和下载组件。
+
+```sh
+brew install mpv aria2 ffmpeg
+```
+
+发布镜像内的 App 使用临时签名，未提交 Apple 公证，首次打开时可能受到 macOS 的应用验证限制。
+
+点顶栏的「下载」可粘贴链接，或在在线详情和播放页打开当前剧集的下载。HTTP/HTTPS 文件直链和磁力链接由 aria2 下载，HLS 分段视频由 FFmpeg 保存为 MKV。默认保存到 `~/Downloads/ATP`，下载前可修改位置。可以关闭下载窗口继续使用 ATP，退出应用会结束进行中的下载。
+
+用与目标 Mac 处理器架构一致的 Python 3.12 从源码重建。构建后用 `file dist/ATP.app/Contents/MacOS/ATP` 确认架构。
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt pyinstaller==6.22.3 pillow==13.0.0
+.venv/bin/python -m PyInstaller --noconfirm ATP-mac.spec
+```
+
+生成的 `dist/ATP.app` 使用打包机器的架构。片库和续播记录保存在 `~/Library/Application Support/ATP`。下载模块的 [前端接口契约](docs/离线下载/03前端接口契约.md) 记录网页与桌面窗口的动作。
+
+## Windows 下载运行
+
+在 [Windows v1.0.1 发布页](https://github.com/893268818-cloud/ATP-Open/releases/tag/v1.0.1) 下载并运行 `ATP-Setup.exe`。首次安装需要联网下载固定版本的依赖并在当前电脑上生成 `ATP.exe`。安装完成后，可以从 Windows 开始菜单启动 ATP。片库和续播记录保存在 `%LOCALAPPDATA%\ATP`。
+
+## Windows 从源码重建
 
 从发布页下载源码或克隆仓库。使用 64 位 Windows 和 64 位 Python 3.13.16。在源码目录打开 PowerShell，运行下面的命令。
 
@@ -25,5 +54,7 @@ Windows x64 的 Python 3.13 构建使用带校验值的 [wheel 下载清单](req
 ## 许可证
 
 ATP 自有源码使用 [MIT 许可证](LICENSE)。仓库中的 [hls.js 1.6.2](https://github.com/video-dev/hls.js/tree/v1.6.2) 及其原作者声明遵循 [Apache 2.0](server/static/vendor/APACHE-2.0.txt)，见[随附声明](server/static/vendor/hls.LICENSE.txt)。
+
+macOS 镜像包含 PySide6、Qt 和 Qt WebEngine。第三方许可和源码见 [Qt for Python](https://doc.qt.io/qtforpython-6/licenses.html)、[Qt 源码档案](https://download.qt.io/archive/qt/6.12/)和 [Qt WebEngine 许可证](https://doc.qt.io/qt-6/qtwebengine-licensing.html)。
 
 公开安装器在本机从上游下载 Python、Qt/PySide6、mpv 和其余依赖。安装的第三方组件保留各自的许可证。

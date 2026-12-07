@@ -1,5 +1,7 @@
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -7,9 +9,8 @@ from urllib.parse import urlencode
 
 import shiboken6
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
-
 import desktop
+from atp_config import create_application
 from keke_online import BASE_URL, OnlineDetails, OnlineLine, OnlineTitle, RecommendationShelf
 from media_catalog import MediaItem
 from online_playback import OnlinePlayback
@@ -87,6 +88,40 @@ def smoke(window, server, directory, address):
     wait_for(window, lambda: window.url == f"{address}?episode=2" and window.playable and window.position > 0.25,
              "Play the next episode")
     print(f"Desktop library imported and played local video and HLS, resumed at {saved:.2f}s, and switched episodes.")
+
+
+def smoke_downloads(window, directory, address):
+    """用真实本机 HTTP 链接验证 aria2、HLS 识别和文件保存。"""
+    from atp_config import find_tool
+
+    click(window, "#downloads:not([hidden])")
+    wait_for(window, lambda: window.downloads and window.downloads.isVisible(), "Download panel")
+    panel = window.downloads
+    panel.directory = directory / "downloads"
+
+    def download(url):
+        panel.url.setText(url)
+        panel.submit()
+        job = panel.jobs[-1]
+        wait_for(window, lambda: not job.working, "Download " + url)
+        assert job.result, job.status.text()
+        return job.result
+
+    sample = next(directory.glob("sample*.ts"))
+    direct = address.rsplit("/", 1)[0] + "/" + sample.name
+    first = download(direct)
+    second = download(direct)
+    assert first != second and first.read_bytes() == second.read_bytes() == sample.read_bytes()
+    extensionless = directory / "playlist"
+    extensionless.write_bytes((directory / "sample.m3u8").read_bytes())
+    video = download(address.rsplit("/", 1)[0] + "/playlist")
+    probe = subprocess.check_output([
+        find_tool("ffprobe"), "-v", "error", "-show_entries", "stream=codec_type:format=duration",
+        "-of", "default=noprint_wrappers=1", str(video),
+    ], text=True)
+    assert "codec_type=video" in probe and "codec_type=audio" in probe and "duration=24." in probe, probe
+    panel.close()
+    print("aria2 downloaded identical HTTP bytes and preserved the first copy. Extensionless HLS produced a 24-second MKV with audio and video.")
 
 
 def smoke_search_filters(window):
@@ -194,6 +229,15 @@ def smoke_online(window, address):
         click(window, '.online-results a[href^="#/online/124?"]')
         wait_for(window, lambda: evaluate(window, "!!document.querySelector('.online-line-select')"), "Online lines offered")
         assert evaluate(window, "document.querySelector('.online-line-select').value === 'main'")
+        evaluate(window, "document.querySelector('.online-download-picker select').value = '0'")
+        click(window, ".online-download-picker button")
+        wait_for(window, lambda: window.downloads and window.downloads.url.text().startswith(address),
+                 "Selected online episode opens in the download window")
+        assert attempted == [episodes[0].address]
+        assert window.downloads.url.text() == address + "?episode=1&line="
+        assert window.stack.currentIndex() == 0
+        window.downloads.close()
+        attempted.clear()
         click(window, ".online-title .ep:nth-child(2)")
         wait_for(window, lambda: window.url == address + "?episode=2&line=Backup" and window.playable and window.position > 8,
                  "Automatically switch after an online line failure and resume the same episode")
@@ -254,7 +298,7 @@ def smoke_discovery(window):
 
 
 def main():
-    application = QApplication([])
+    application = create_application()
     application.setQuitOnLastWindowClosed(False)
     with tempfile.TemporaryDirectory(dir=desktop.DATA) as scratch:
         directory = Path(scratch)
@@ -270,6 +314,9 @@ def main():
                         smoke_search_filters(window)
                         smoke(window, server, directory, address)
                         smoke_online(window, address)
+                        if sys.platform == "darwin":
+                            window.show_library()
+                            smoke_downloads(window, directory, address)
                 except RuntimeError:
                     results = []
                     window.page.runJavaScript(

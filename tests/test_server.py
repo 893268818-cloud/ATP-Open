@@ -183,6 +183,24 @@ class ServerTest(unittest.TestCase):
         detail = self.client.get(f"/api/titles/{self.title_id('谷雨')}").json()
         self.assertEqual(detail["resume"]["episode_id"], third)
 
+    def test_clear_progress_resets_library_and_desktop_history(self):
+        title = f"/api/titles/{self.title_id('谷雨')}"
+        first, second = self.client.get(title).json()["episodes"][:2]
+        first_path = f"/api/episodes/{first['id']}"
+        second_path = f"/api/episodes/{second['id']}"
+        self.assertEqual(self.client.put(f"{first_path}/progress", json={"seconds": 42, "duration": 100}).status_code, 204)
+        address = self.client.get(second_path).json()["address"]
+        desktop = ResumeStore(Path(os.environ["HLS_DATA_DIR"]) / "progress.sqlite3")
+        desktop.save(address, 17)
+        self.assertEqual(self.client.get(second_path).json()["resume"], 17)
+
+        self.assertEqual(self.client.delete(f"{title}/progress").status_code, 204)
+        self.assertEqual(self.client.get(first_path).json()["resume"], 0)
+        self.assertEqual(self.client.get(second_path).json()["resume"], 0)
+        self.assertEqual(self.client.get(title).json()["episodes"][0]["seconds"], 0)
+        self.assertEqual(ResumeStore(desktop.database).position(address), 0)
+        self.assertNotIn("谷雨", [item["name"] for item in self.client.get("/api/home").json()["continue"]])
+
     # ---------- 安全边界 ----------
 
     def test_relay_rejects_unsigned_urls(self):

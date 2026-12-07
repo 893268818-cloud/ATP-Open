@@ -425,21 +425,28 @@ def save_progress(request: Request, episode_id: int, body: ProgressIn):
     if not math.isfinite(body.seconds):
         raise HTTPException(422, "进度无效")
     services = svc(request)
-    with services.db.connect() as db:
-        row = _episode(db, episode_id)
-        db.execute(
-            """INSERT INTO progress (progress_key, seconds, duration, updated_at) VALUES (?, ?, ?, ?)
-               ON CONFLICT(progress_key) DO UPDATE SET seconds=excluded.seconds,
-                 duration=COALESCE(excluded.duration, progress.duration), updated_at=excluded.updated_at""",
-            (row["progress_key"], body.seconds, body.duration, time.time()))
-    finished = _finished({"seconds": body.seconds, "duration": body.duration})
-    services.desktop_progress.save(row["progress_key"], 0 if finished else body.seconds)  # 桌面端同步续播
+    with services.db.write_lock:
+        with services.db.connect() as db:
+            row = _episode(db, episode_id)
+            db.execute(
+                """INSERT INTO progress (progress_key, seconds, duration, updated_at) VALUES (?, ?, ?, ?)
+                   ON CONFLICT(progress_key) DO UPDATE SET seconds=excluded.seconds,
+                     duration=COALESCE(excluded.duration, progress.duration), updated_at=excluded.updated_at""",
+                (row["progress_key"], body.seconds, body.duration, time.time()))
+        finished = _finished({"seconds": body.seconds, "duration": body.duration})
+        services.desktop_progress.save(row["progress_key"], 0 if finished else body.seconds)  # 桌面端同步续播
     return Response(status_code=204)
 
 
 @app.delete("/api/titles/{title_id}/progress", status_code=204)
 def clear_progress(request: Request, title_id: int):
-    with svc(request).db.connect() as db:
+    """清除影片各集在片库和桌面播放器中的续播进度。"""
+    services = svc(request)
+    with services.db.write_lock, services.db.connect() as db:
+        episodes = db.execute(
+            "SELECT progress_key, address FROM episode WHERE title_id=?", (title_id,),
+        ).fetchall()
+        services.desktop_progress.reset({key for episode in episodes for key in episode if key})
         db.execute("DELETE FROM progress WHERE progress_key IN "
                    "(SELECT progress_key FROM episode WHERE title_id=?)", (title_id,))
     return Response(status_code=204)
