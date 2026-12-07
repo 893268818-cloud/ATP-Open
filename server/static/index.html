@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>ATP</title>
+<link rel="icon" href="/atp.ico">
+<link rel="stylesheet" href="/app.css">
+<script src="/vendor/hls.min.js" defer></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/" aria-label="ATP 首页"><img src="/atp.png" alt="ATP" width="36" height="36"></a>
+  <nav class="nav" aria-label="推荐分类">
+    <a href="#/" data-nav="home">首页</a>
+    <a href="#/browse/movies" data-nav="movies">电影</a>
+    <a href="#/browse/series" data-nav="series">电视剧</a>
+    <a href="#/browse/anime" data-nav="anime">动漫</a>
+    <a href="#/browse/variety" data-nav="variety">综艺·纪录</a>
+    <a href="#/browse/shorts" data-nav="shorts">短剧</a>
+  </nav>
+  <div class="search" id="search">
+    <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 3a7.5 7.5 0 0 1 5.9 12.1l4.2 4.2-1.4 1.4-4.2-4.2A7.5 7.5 0 1 1 10.5 3Zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z"/></svg>
+    <input id="q" type="search" autocomplete="off" spellcheck="false" maxlength="80"
+           placeholder="搜索片名、演员或题材" aria-label="搜索片名、演员或题材"
+           role="combobox" aria-expanded="false" aria-controls="suggest-list" aria-autocomplete="list">
+    <kbd class="hint">Ctrl K</kbd>
+    <div class="suggest" id="suggest" hidden>
+      <div class="suggest-list" id="suggest-list" role="listbox" aria-label="搜索候选"></div>
+      <aside class="suggest-preview" id="suggest-preview"></aside>
+    </div>
+  </div>
+  <a class="icon-link" href="#/sources" data-nav="sources" title="片源管理">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v2H4V5Zm0 6h16v2H4v-2Zm0 6h10v2H4v-2Z"/></svg>
+    <span>片源</span>
+  </a>
+</header>
+
+<main id="view" tabindex="-1"></main>
+
+<div class="hover-card" id="hover-card" hidden></div>
+</body>
+</html>

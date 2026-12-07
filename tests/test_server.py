@@ -1,0 +1,233 @@
+"""片库后端测试：索引、搜索排序、播放接口与安全边界。不访问网络。"""
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+TEMP = tempfile.TemporaryDirectory()
+os.environ["HLS_DATA_DIR"] = str(Path(TEMP.name) / "data")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from keke_online import OnlineCatalogError, OnlineTitle  # noqa: E402
+from resume_store import ResumeStore  # noqa: E402
+from server.main import app  # noqa: E402
+from server.providers import episode_numbers, split_year  # noqa: E402
+from server.search import split_episode_hint  # noqa: E402
+
+NFO = """<?xml version="1.0" encoding="UTF-8"?>
+<tvshow><title>谷雨</title><originaltitle>Grain Rain</originaltitle><year>2024</year>
+<plot>一部关于节气的剧。</plot><genre>剧情</genre><genre>家庭</genre><rating>8.4</rating></tvshow>"""
+
+
+def make_library(root: Path):
+    show = root / "谷雨"
+    (show / "Season 1").mkdir(parents=True)
+    (show / "tvshow.nfo").write_text(NFO, encoding="utf-8")
+    (show / "poster.jpg").write_bytes(b"\xff\xd8poster")
+    for n in (1, 2, 10):
+        (show / "Season 1" / f"谷雨 S01E{n:02d}.mp4").write_bytes(bytes(range(256)) * 8)
+    movie = root / "两京十五日 (2023)"
+    movie.mkdir()
+    (movie / "两京十五日.1080p.mkv").write_bytes(b"x" * 100)
+    (root / "notes.txt").write_text("ignored")
+
+
+class ServerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = Path(TEMP.name) / "videos"
+        make_library(cls.library)
+        cls.client = TestClient(app)
+        cls.client.__enter__()
+        r = cls.client.post("/api/sources", json={"path": str(cls.library)})
+        assert r.status_code == 201, r.text
+        cls.wait_idle()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.__exit__(None, None, None)
+
+    @classmethod
+    def wait_idle(cls):
+        for _ in range(100):
+            sources = cls.client.get("/api/sources").json()
+            if all(s["status"] in {"ready", "error"} for s in sources):
+                return
+            time.sleep(0.05)
+        raise AssertionError("scan did not finish")
+
+    def suggest(self, q):
+        return self.client.get("/api/search/suggest", params={"q": q}).json()["items"]
+
+    def title_id(self, name):
+        return next(i["id"] for i in self.suggest(name) if i["name"] == name)
+
+    # ---------- 解析 ----------
+
+    def test_label_parsing(self):
+        self.assertEqual(episode_numbers("S02E05"), (2, 5))
+        self.assertEqual(episode_numbers("第十二集"), (None, 12))
+        self.assertEqual(episode_numbers("Season 2 · 第3集"), (2, 3))
+        self.assertEqual(split_year("两京十五日 (2023)"), ("两京十五日", 2023))
+        self.assertEqual(split_episode_hint("谷雨 第3集"), ("谷雨", 3))
+        self.assertEqual(split_episode_hint("guyu ep10"), ("guyu", 10))
+        self.assertEqual(split_episode_hint("第3集"), ("第3集", None))
+
+    def test_folder_metadata_and_episode_order(self):
+        detail = self.client.get(f"/api/titles/{self.title_id('谷雨')}").json()
+        self.assertEqual(detail["kind"], "series")
+        self.assertEqual(detail["original_name"], "Grain Rain")
+        self.assertEqual(detail["year"], 2024)
+        self.assertEqual(detail["rating"], 8.4)
+        self.assertEqual(detail["genres"], ["剧情", "家庭"])
+        self.assertEqual([e["number"] for e in detail["episodes"]], [1, 2, 10])
+        self.assertTrue(all(e["kind"] == "local" and "address" not in e for e in detail["episodes"]))
+        poster = self.client.get(detail["poster"])
+        self.assertEqual(poster.content, b"\xff\xd8poster")
+
+    def test_movie_uses_folder_name_and_year(self):
+        movie = self.client.get(f"/api/titles/{self.title_id('两京十五日')}").json()
+        self.assertEqual((movie["kind"], movie["year"]), ("movie", 2023))
+
+    # ---------- 搜索 ----------
+
+    def test_search_variants(self):
+        for query in ["谷雨", "谷", "guyu", "gy", "Grain", "家庭", "谷语"]:
+            with self.subTest(query=query):
+                self.assertEqual(self.suggest(query)[0]["name"], "谷雨")
+        self.assertEqual(self.suggest("ljsw")[0]["name"], "两京十五日")
+        self.assertEqual(self.suggest("谷语")[0]["matched"], "homophone")
+        self.assertEqual(self.suggest("谷")[0]["highlight"], [[0, 1]])
+
+    def test_local_fuzzy_suggestions_allow_misspellings_and_omissions(self):
+        match = self.suggest("量京五日")[0]
+        self.assertEqual(match["name"], "两京十五日")
+        self.assertEqual(match["matched"], "fuzzy")
+
+    def test_episode_jump(self):
+        top = self.suggest("谷雨 第10集")[0]
+        self.assertEqual(top["jump"]["label"], "S01E10")
+
+    def test_multi_term_is_and(self):
+        self.assertEqual(self.suggest("谷雨 两京"), [])
+
+    def test_facets_filters_and_did_you_mean(self):
+        data = self.client.get("/api/search", params={"q": "", "kind": "movie"}).json()
+        self.assertTrue(all(i["kind"] == "movie" for i in data["items"]))
+        self.assertIn("series", data["facets"]["kind"])
+        miss = self.client.get("/api/search", params={"q": "两京十五"}).json()
+        self.assertEqual(miss["items"][0]["name"], "两京十五日")
+        typo = self.client.get("/api/search", params={"q": "Grain Rian"}).json()
+        self.assertEqual(typo["total"], 0)
+
+    def test_search_combines_online_and_local_type_counts_and_pages(self):
+        categories = ("剧集", "电影", "动漫", "综艺纪录", "短剧", "")
+        titles = tuple(OnlineTitle(str(i), f"谷雨 {i}", category=categories[i % len(categories)])
+                       for i in range(25))
+        options = {"q": "谷雨", "include_online": True, "size": 12}
+        with patch("server.main.search_titles", return_value=titles):
+            pages = [self.client.get("/api/search", params={**options, "page": i}).json() for i in range(1, 4)]
+            self.assertEqual([page["total"] for page in pages], [26, 26, 26])
+            self.assertEqual([len(page["online_items"]) for page in pages], [12, 12, 1])
+            self.assertEqual([len(page["items"]) for page in pages], [0, 0, 1])
+            self.assertEqual([item["id"] for page in pages for item in page["online_items"]],
+                             [item.id for item in titles])
+            self.assertEqual(pages[2]["items"][0]["name"], "谷雨")
+            self.assertEqual(pages[0]["facets"]["kind"],
+                             {"series": 6, "movie": 4, "anime": 4, "variety": 4, "shorts": 4, "other": 4})
+            anime = self.client.get("/api/search", params={**options, "kind": "anime"}).json()
+            self.assertEqual(anime["total"], 4)
+            self.assertEqual({item["search_kind"] for item in anime["online_items"]}, {"anime"})
+            self.assertEqual(anime["facets"]["kind"], pages[0]["facets"]["kind"])
+            self.assertFalse(anime["items"])
+
+    def test_combined_search_keeps_local_results_when_online_unavailable(self):
+        with patch("server.main.search_titles", side_effect=OnlineCatalogError("Fixture offline")):
+            data = self.client.get("/api/search", params={"q": "谷雨", "include_online": True}).json()
+        self.assertEqual(data["online_error"], "Fixture offline")
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["items"][0]["name"], "谷雨")
+
+    # ---------- 播放 ----------
+
+    def first_episode(self):
+        return self.client.get(f"/api/titles/{self.title_id('谷雨')}").json()["episodes"][0]["id"]
+
+    def test_local_stream_supports_range(self):
+        ep = self.first_episode()
+        info = self.client.get(f"/api/episodes/{ep}").json()
+        self.assertEqual((info["type"], info["relay"]), ("file", None))
+        r = self.client.get(info["stream"], headers={"Range": "bytes=10-19"})
+        self.assertEqual(r.status_code, 206)
+        self.assertEqual(r.content, bytes(range(10, 20)))
+
+    def test_progress_round_trip_and_desktop_sync(self):
+        ep = self.first_episode()
+        r = self.client.put(f"/api/episodes/{ep}/progress", json={"seconds": 42.5, "duration": 100})
+        self.assertEqual(r.status_code, 204)
+        info = self.client.get(f"/api/episodes/{ep}").json()
+        self.assertEqual(info["resume"], 42.5)
+        desktop = ResumeStore(Path(os.environ["HLS_DATA_DIR"]) / "progress.sqlite3")
+        self.assertEqual(desktop.position(info["address"]), 42.5)
+        home = self.client.get("/api/home").json()
+        self.assertIn("谷雨", [c["name"] for c in home["continue"]])
+        self.assertEqual(self.client.put(f"/api/episodes/{ep}/progress", json={"seconds": -1}).status_code, 422)
+
+    def test_finished_episode_resumes_next(self):
+        detail = self.client.get(f"/api/titles/{self.title_id('谷雨')}").json()
+        second, third = detail["episodes"][1]["id"], detail["episodes"][2]["id"]
+        self.client.put(f"/api/episodes/{second}/progress", json={"seconds": 99, "duration": 100})
+        detail = self.client.get(f"/api/titles/{self.title_id('谷雨')}").json()
+        self.assertEqual(detail["resume"]["episode_id"], third)
+
+    # ---------- 安全边界 ----------
+
+    def test_relay_rejects_unsigned_urls(self):
+        r = self.client.get("/api/relay", params={"u": "http://127.0.0.1:22/", "s": "0" * 32})
+        self.assertEqual(r.status_code, 403)
+
+    def test_relay_rewrites_playlist_with_signed_links(self):
+        relay = app.state.services.relay
+        body = '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\nseg1.ts\nhttps://cdn.example/seg2.ts\n'
+        out = relay.rewrite(body, "https://media.example/show/index.m3u8")
+        self.assertIn(relay.link("https://media.example/show/key.bin"), out)
+        self.assertIn(relay.link("https://media.example/show/seg1.ts"), out)
+        self.assertIn(relay.link("https://cdn.example/seg2.ts"), out)
+
+    def test_stream_refuses_files_outside_source(self):
+        services = app.state.services
+        outside = Path(TEMP.name) / "secret.mp4"
+        outside.write_bytes(b"secret")
+        ep = self.first_episode()
+        with services.db.connect() as db:
+            original = db.execute("SELECT address FROM episode WHERE id=?", (ep,)).fetchone()[0]
+            db.execute("UPDATE episode SET address=? WHERE id=?", (str(outside), ep))
+        try:
+            self.assertEqual(self.client.get(f"/api/episodes/{ep}/stream").status_code, 404)
+        finally:
+            with services.db.connect() as db:
+                db.execute("UPDATE episode SET address=? WHERE id=?", (original, ep))
+
+    def test_bad_source_paths(self):
+        self.assertEqual(self.client.post("/api/sources", json={"path": str(self.library)}).status_code, 409)
+        self.assertEqual(self.client.post("/api/sources", json={"path": "Z:/nope"}).status_code, 422)
+
+    def test_rescan_removes_deleted_files(self):
+        extra = self.library / "临时片 (2020)"
+        extra.mkdir()
+        (extra / "临时片.mp4").write_bytes(b"1")
+        source = next(s for s in self.client.get("/api/sources").json() if s["kind"] == "folder")
+        self.client.post(f"/api/sources/{source['id']}/scan")
+        self.wait_idle()
+        self.assertTrue(self.suggest("临时片"))
+        (extra / "临时片.mp4").unlink()
+        self.client.post(f"/api/sources/{source['id']}/scan")
+        self.wait_idle()
+        self.assertFalse(self.suggest("临时片"))
+
+
+if __name__ == "__main__":
+    unittest.main()

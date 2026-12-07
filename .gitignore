@@ -1,0 +1,9 @@
+/.venv/
+/runtime/
+/data/
+/build/
+/dist/
+/ATP.exe
+/HLS-Player-Handoff-*.zip
+__pycache__/
+*.py[cod]
