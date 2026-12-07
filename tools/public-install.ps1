@@ -1,4 +1,7 @@
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1')
+Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Archive\Microsoft.PowerShell.Archive.psd1')
+
 $sourcePath = Split-Path -Parent $PSScriptRoot
 $installPath = Split-Path -Parent $sourcePath
 $pythonDir = Join-Path $installPath 'python-3.13.16'

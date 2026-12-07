@@ -63,10 +63,12 @@ internal static class Installer
         var powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         var script = Path.Combine(sources, "tools", "public-install.ps1");
         var arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"";
-        using (var child = Process.Start(new ProcessStartInfo(powershell, arguments) {
+        var start = new ProcessStartInfo(powershell, arguments) {
             WorkingDirectory = sources,
             UseShellExecute = false
-        }))
+        };
+        start.EnvironmentVariables.Remove("PSModulePath");
+        using (var child = Process.Start(start))
         {
             child.WaitForExit();
             if (child.ExitCode != 0)
