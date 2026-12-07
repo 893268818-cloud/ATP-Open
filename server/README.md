@@ -23,7 +23,7 @@
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Setup HLS Player.ps1"
 ```
 
-脚本会创建 `.venv`，并安装 `requirements.txt` 里的 PySide6、FastAPI、uvicorn、pypinyin、httpx。`runtime\mpv` 已经包含在目录里，不会重复下载。
+脚本会创建 `.venv` 并安装运行依赖。如果目录中没有 mpv，脚本会使用源码复现包内的压缩包，或下载并校验固定版本的 mpv。
 
 - 入口：`desktop.py`。旧的单窗口播放器 `app.py` 仍可单独运行。
 - 数据：`data\library.sqlite3` 存片库索引，`data\progress.sqlite3` 存续播进度（与 `app.py` 共用），`data\app.log` 是日志。
@@ -35,10 +35,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Setup HLS Player.ps1"
 
 ## 构建 EXE
 
-在已初始化的源码目录运行以下命令，生成 `dist\ATP.exe`。修改字标后，先运行 `tools/make_atp_icon.py` 重新生成 PNG 和 ICO。
+在源码目录运行以下命令，生成 `dist\ATP.exe`。初始化会使用 `requirements-build.txt` 中固定的运行和打包依赖。修改字标后，先运行 `tools/make_atp_icon.py` 重新生成 PNG 和 ICO。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install PyInstaller==6.22.3
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Setup HLS Player.ps1" -BuildDependencies
 .\.venv\Scripts\python.exe -m PyInstaller --noconfirm ATP.spec
 ```
 

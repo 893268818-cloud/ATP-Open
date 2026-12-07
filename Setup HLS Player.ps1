@@ -1,6 +1,7 @@
 param(
     [string]$Python = 'python.exe',
-    [string]$MpvArchive
+    [string]$MpvArchive,
+    [switch]$BuildDependencies
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +14,7 @@ $mpvExe = Join-Path $mpvFolder 'mpv.exe'
 $archiveName = 'mpv-x86_64-20261204-git-97f1d50712.7z'
 $archiveUrl = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261204/$archiveName"
 $archiveSha256 = '6C80424A11A5EFD1F08B2A444AF4111EEC2D480EE5EEF0992C2103D5058A9325'
+$requirementsFile = if ($BuildDependencies) { 'requirements-build.txt' } else { 'requirements.txt' }
 $work = Join-Path $root ('data\setup-' + [guid]::NewGuid())
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP
@@ -33,7 +35,7 @@ try {
         }
     }
 
-    & $venvPython -B -m pip --disable-pip-version-check --no-cache-dir install -r (Join-Path $root 'requirements.txt')
+    & $venvPython -B -m pip --disable-pip-version-check --no-cache-dir install -r (Join-Path $root $requirementsFile)
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not install the Python dependencies.'
     }
@@ -41,6 +43,10 @@ try {
     if (!(Test-Path -LiteralPath $mpvExe -PathType Leaf)) {
         if (Test-Path -LiteralPath $mpvFolder) {
             throw "Existing mpv directory is incomplete: $mpvFolder"
+        }
+        $bundledArchive = Join-Path $root $archiveName
+        if (!$MpvArchive -and (Test-Path -LiteralPath $bundledArchive -PathType Leaf)) {
+            $MpvArchive = $bundledArchive
         }
         if ($MpvArchive) {
             $archive = (Resolve-Path -LiteralPath $MpvArchive).Path
