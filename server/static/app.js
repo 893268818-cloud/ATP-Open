@@ -48,6 +48,7 @@ const MATCH_NAMES = { pinyin: "拼音", initials: "首字母", homophone: "同�
 class ApiError extends Error {}
 
 async function api(path, { method = "GET", body, signal, keepalive } = {}) {
+  if (window.atpMobile) return window.atpMobile.api(path, { method, signal });
   const res = await fetch(path, {
     method, signal, keepalive, credentials: "same-origin",
     headers: body ? { "Content-Type": "application/json" } : {},
@@ -783,7 +784,7 @@ async function renderSearch(params) {
     }
 
     head.replaceChildren(h("h1", {}, title), h("span", { class: "muted" }, `${pending || data.online_error ? "本地" : "共"} ${data.total} 部`),
-      h("select", { "aria-label": "本地结果排序", onchange: (e) => (location.hash = link({ sort: e.target.value })) },
+      window.atpMobile ? null : h("select", { "aria-label": "本地结果排序", onchange: (e) => (location.hash = link({ sort: e.target.value })) },
         [["relevance", "按相关度"], ["added", "最近添加"], ["year", "按年份"], ["rating", "按评分"], ["name", "按名称"]]
           .map(([v, t]) => h("option", { value: v, selected: (state.sort || "relevance") === v }, t))));
     const facet = (label, key, options, total) => h("div", { class: "filter" }, h("span", {}, label),
@@ -859,12 +860,14 @@ async function renderOnlineTitle(id, params) {
   view.replaceChildren(h("article", { class: "online-title" },
     h("a", { class: "online-back", href: back[1] }, `← ${back[0]}`), content));
   document.title = `${name} · ATP`;
-  async function selectLine(line = "", resume = false) {
+  let manual = Boolean(params.get("line"));
+  async function selectLine(line = "", resume = false, userSelected = false) {
     const query = new URLSearchParams({ name, playback: "true" });
     if (line) query.set("line", line);
     if (resume) query.set("resume", "true");
     const title = await api(`/api/online/titles/${id}?${query}`);
     if (!content.isConnected) return;
+    if (userSelected) manual = true;
     if (line || resume) {
       params.delete("resume");
       if (title.line_id) params.set("line", title.line_id);
@@ -872,7 +875,7 @@ async function renderOnlineTitle(id, params) {
       history.replaceState(null, "", `#/online/${id}?${params}`);
     }
     document.title = `${title.name} · ATP`;
-    renderOnlineEpisodes(content, title, selectLine);
+    renderOnlineEpisodes(content, title, selectLine, manual);
     if (resume && title.resume_index != null) {
       desktop.send("play-online", { ref: title.playback_ref, line: title.line_id, index: title.resume_index });
     }
@@ -884,13 +887,13 @@ async function renderOnlineTitle(id, params) {
   }
 }
 
-function renderOnlineEpisodes(content, title, selectLine) {
+function renderOnlineEpisodes(content, title, selectLine, manual = false) {
   const { episodes, positions } = title;
   const resumeIndex = positions.findLastIndex((seconds) => seconds > 0);
   const startIndex = Math.max(resumeIndex, 0);
   let switchingLine = false;
   const play = (index) => {
-    if (!switchingLine) desktop.send("play-online", { ref: title.playback_ref, line: title.line_id, index });
+    if (!switchingLine) desktop.send("play-online", { ref: title.playback_ref, line: title.line_id, index, manual });
   };
   const playButton = episodes.length ? h("button", { class: "primary", onclick: () => play(startIndex) },
     `▶ ${resumeIndex >= 0 ? "继续播放" : "播放"}${episodes[startIndex].episode ? ` ${episodes[startIndex].episode}` : ""}`) : null;
@@ -939,7 +942,7 @@ function renderOnlineEpisodes(content, title, selectLine) {
     lineStatus.textContent = "正在切换线路…";
     lineStatus.hidden = false;
     try {
-      await selectLine(linePicker.value);
+      await selectLine(linePicker.value, false, true);
       $(".online-line-select", content)?.focus({ preventScroll: true });
     } catch (error) {
       switchingLine = false;
@@ -1112,6 +1115,7 @@ async function renderSources() {
 
 const desktop = {
   async send(action, params = {}) {
+    if (window.atpMobile) return window.atpMobile.send(action, params);
     if (!window.desktopBridge) {
       alert("请打开 ATP 桌面程序。");
       return;
@@ -1182,7 +1186,10 @@ async function route() {
     else if (parts[0] === "search") await renderSearch(params);
     else if (parts[0] === "title") await renderTitle(Number(parts[1]));
     else if (parts[0] === "online") await renderOnlineTitle(Number(parts[1]), params);
-    else if (parts[0] === "sources") await renderSources();
+    else if (parts[0] === "sources") {
+      if (window.atpMobile) window.atpMobile.sources(view);
+      else await renderSources();
+    }
     else location.hash = "#/";
   } catch (e) {
     if (location.hash !== pageHash) return;

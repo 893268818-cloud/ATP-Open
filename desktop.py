@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 from app import DATABASE, STYLE, PlayerWindow  # noqa: E402
 from downloads import DownloadsDialog, link_kind  # noqa: E402
 from keke_online import OnlineDetails, OnlineLine  # noqa: E402
+from line_speed import LINE_LIMIT, LineSpeedRace  # noqa: E402
 from media_catalog import MediaItem, normalized  # noqa: E402
 from online_playback import OnlinePlayback  # noqa: E402
 from resume_store import OnlineResume, ResumeStore  # noqa: E402
@@ -183,6 +184,9 @@ class DesktopWindow(PlayerWindow):
         self.online_paused = False
         self.online_tried_lines: set[str] = set()
         self.online_auto_switches = 0
+        self.line_speed = LineSpeedRace(self)
+        self.line_speed.selected.connect(self._fastest_line_ready)
+        self.line_speed.unavailable.connect(self._open_requested_line)
         self.settings = QSettings(str(DATA / "player.ini"), QSettings.Format.IniFormat)
         self.next_timer = QTimer(self)
         self.next_timer.setSingleShot(True)
@@ -255,6 +259,13 @@ class DesktopWindow(PlayerWindow):
         self.auto_line_button.toggled.connect(self._set_auto_line)
         self.auto_line_button.hide()
         row.addWidget(self.auto_line_button)
+        self.fastest_line_button = QPushButton("测速优选")
+        self.fastest_line_button.setCheckable(True)
+        self.fastest_line_button.setChecked(self.settings.value("online/fastest_line", True, type=bool))
+        self.fastest_line_button.setToolTip(f"打开在线剧集时并行测试最多 {LINE_LIMIT} 条有本集的线路")
+        self.fastest_line_button.toggled.connect(self._set_fastest_line)
+        self.fastest_line_button.hide()
+        row.addWidget(self.fastest_line_button)
         self.prev_button = QPushButton("上一集")
         self.prev_button.setToolTip(f"上一集 ({PREVIOUS_KEY.toString(QKeySequence.SequenceFormat.NativeText)})")
         self.prev_button.clicked.connect(lambda: self._play_sibling("previous"))
@@ -317,7 +328,7 @@ class DesktopWindow(PlayerWindow):
                 if line is None or not 0 <= index < len(line.episodes):
                     raise ApiError("这条线路上没有找到所选剧集。")
                 if action == "play-online":
-                    self.play_online_episode(line, index, details=details)
+                    self.play_online_episode(line, index, details=details, choose_fastest=not params.get("manual"))
                 else:
                     self._resolve_download(line.episodes[index])
             elif action == "downloads":
@@ -388,6 +399,7 @@ class DesktopWindow(PlayerWindow):
     def play_episode(self, episode_id: int):
         info = self.server.api("GET", f"/api/episodes/{episode_id}")
         self.next_timer.stop()
+        self.line_speed.cancel()
         self._save_position()  # 先给上一集记账，再切换 self.episode
         self.episode = info
         self.online_details = None
@@ -398,8 +410,11 @@ class DesktopWindow(PlayerWindow):
         self.setWindowTitle(f"{label} · {APP_NAME}")
 
     def play_online_episode(self, line: OnlineLine, index: int, *, details: OnlineDetails | None = None,
-                            same_episode: bool = False, message: str = ""):
+                            same_episode: bool = False, message: str = "", choose_fastest: bool = False):
         self.next_timer.stop()
+        self.line_speed.cancel()
+        if self.online_player is not None and self.online_player.item is not None:
+            self.online_player.reset()
         if same_episode:
             self._remember_online_position()
         else:
@@ -413,7 +428,6 @@ class DesktopWindow(PlayerWindow):
             self.online_details = details
         self.online_line = line
         self.online_index = index
-        self.online_tried_lines.add(line.id)
         self.player.stop()
         self._reset_timeline()
         self.loading = True
@@ -421,9 +435,28 @@ class DesktopWindow(PlayerWindow):
         self._show_player(item.label, index > 0, index + 1 < len(line.episodes))
         self.placeholder.setText("正在加载在线剧集…")
         self.screen.setCurrentWidget(self.placeholder)
-        self.open_library_item(item)
+        choices = self._backup_episodes() if choose_fastest and self.fastest_line_button.isChecked() else []
+        if choices:
+            self.status.setText("正在比较本集线路，优先使用最快响应的片源…")
+            self.line_speed.start([(line, index), *choices])
+        else:
+            self._open_requested_line()
         if message and self.loading and self.online_line is line and self.online_index == index:
             self.status.setText(message)
+
+    def _open_requested_line(self):
+        if self.online_line is not None:
+            self.online_tried_lines.add(self.online_line.id)
+            self.open_library_item(self.online_line.episodes[self.online_index])
+
+    def _fastest_line_ready(self, line: OnlineLine, index: int, address: str):
+        self.online_line = line
+        self.online_index = index
+        self.online_tried_lines.add(line.id)
+        item = line.episodes[index]
+        self._show_player(item.label, index > 0, index + 1 < len(line.episodes))
+        self._online_ready(item, address)
+        self.status.setText(f"已选测速最快的线路 · {line.name}")
 
     def _online_ready(self, item: MediaItem, address: str):
         if not self.online_line or self.online_line.episodes[self.online_index] != item:
@@ -493,10 +526,18 @@ class DesktopWindow(PlayerWindow):
         self.settings.setValue("online/auto_line", enabled)
         self.auto_line_button.setText(self._auto_line_text(enabled))
 
+    def _set_fastest_line(self, enabled: bool):
+        self.settings.setValue("online/fastest_line", enabled)
+        if not enabled and self.line_speed.pending:
+            self.line_speed.cancel()
+            self._open_requested_line()
+
     def _fill_line_menu(self):
         self.line_menu.clear()
         self.line_menu.addAction("重试当前线路", self._retry_current_line)
         choices = self._backup_episodes()
+        if choices:
+            self.line_menu.addAction("测速并选择最快线路", self._race_current_episode)
         self.line_menu.addSeparator()
         if not choices:
             self.line_menu.addAction("本集暂无备用线路").setEnabled(False)
@@ -507,6 +548,13 @@ class DesktopWindow(PlayerWindow):
     def _retry_current_line(self):
         if self.online_line:
             self.play_online_episode(self.online_line, self.online_index, same_episode=True)
+
+    def _race_current_episode(self):
+        if self.online_line:
+            self.fastest_line_button.setChecked(True)
+            self.online_tried_lines.clear()
+            self.online_auto_switches = 0
+            self.play_online_episode(self.online_line, self.online_index, same_episode=True, choose_fastest=True)
 
     def _switch_line(self, line_id: str):
         for line, index in self._backup_episodes():
@@ -522,10 +570,12 @@ class DesktopWindow(PlayerWindow):
         self.next_button.setEnabled(has_next)
         self.line_button.setVisible(self.online_line is not None)
         self.auto_line_button.setVisible(self.online_line is not None)
+        self.fastest_line_button.setVisible(self.online_line is not None)
         if self.online_line:
             self.line_button.setText(f"线路 · {self.online_line.name}")
             self.line_button.setToolTip(f"当前线路 {self.online_line.name}")
             self.auto_line_button.setEnabled(bool(self._backup_episodes()))
+            self.fastest_line_button.setEnabled(self.auto_line_button.isEnabled())
         self.stack.setCurrentIndex(1)
         self._enable_player_shortcuts(True)
         self.setWindowTitle(f"{label} · {APP_NAME}")
@@ -597,6 +647,7 @@ class DesktopWindow(PlayerWindow):
 
     def show_library(self):
         self.next_timer.stop()
+        self.line_speed.cancel()
         self._save_position()
         if self.online_player is not None and self.online_player.item is not None:
             self.online_player.reset()
@@ -639,6 +690,7 @@ class DesktopWindow(PlayerWindow):
 
     def closeEvent(self, event):
         self.next_timer.stop()
+        self.line_speed.cancel()
         if self.download_resolver is not None:
             self.download_resolver.close()
         if self.downloads is not None:

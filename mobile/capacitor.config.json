@@ -1,0 +1,13 @@
+{
+  "appId": "app.atp.player",
+  "appName": "ATP",
+  "webDir": "www",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  },
+  "ios": {
+    "contentInset": "never"
+  }
+}

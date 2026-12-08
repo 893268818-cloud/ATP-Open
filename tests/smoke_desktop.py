@@ -223,6 +223,7 @@ def smoke_local_search_without_online(window):
 
 def smoke_online(window, address):
     window.show_library()
+    window.fastest_line_button.setChecked(False)
     title = "Bridge Archive"
     first = OnlineTitle("123", "Bridge Online")
     show = OnlineTitle("124", title, overview="A fixture synopsis.", tags=("2026",), director="Fixture Director")

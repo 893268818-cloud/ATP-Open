@@ -1,0 +1,64 @@
+:root {
+  --atp-safe-top: env(safe-area-inset-top, 0px);
+  --atp-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.topbar {
+  height: auto;
+  min-height: 62px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: calc(8px + var(--atp-safe-top)) max(12px, env(safe-area-inset-left)) 8px max(12px, env(safe-area-inset-right));
+}
+.topbar .nav {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.topbar .nav a { white-space: nowrap; min-height: 42px; }
+.topbar .search { flex: 1 1 26%; min-width: 10rem; }
+.topbar .search input, .atp-sources input { font-size: 16px; }
+.topbar .hint { display: none; }
+.atp-sample { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.atp-playing { overflow: hidden; }
+.atp-player[hidden] { display: none; }
+.atp-player {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #101114;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: calc(10px + var(--atp-safe-top)) max(12px, env(safe-area-inset-right))
+    calc(10px + var(--atp-safe-bottom)) max(12px, env(safe-area-inset-left));
+}
+.atp-player-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.atp-player-bar strong { flex: 1 1 15rem; }
+.atp-player-bar button, .atp-player-bar select, .atp-sources button {
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid #363945;
+  border-radius: 8px;
+  background: #252831;
+  color: #f3f4f8;
+}
+.atp-player-bar button:disabled { opacity: .45; }
+.atp-player video { width: 100%; height: 100%; max-height: 100%; object-fit: contain; background: #060607; }
+.atp-player p { min-height: 1.4em; margin: 0; color: #c9ccda; }
+.atp-sources { max-width: 600px; margin: 22px auto; display: grid; gap: 14px; }
+.atp-sources form { display: flex; flex-wrap: wrap; gap: 8px; }
+.atp-sources input[type="url"] { flex: 1 1 65%; min-width: 0; }
+.atp-sources label { min-height: 44px; display: block; padding: 8px 0; }
+.atp-sources p:empty { display: none; }
+
+@media (max-width: 690px) {
+  .topbar .nav { order: 4; flex: 1 1 100%; }
+  .topbar .search { min-width: 7rem; }
+  .suggest { position: fixed; inset: calc(53px + var(--atp-safe-top)) 12px auto; width: auto; }
+  .suggest-preview { display: none; }
+  .online-detail-card { padding: 14px; gap: 14px; }
+  .online-detail-copy h1 { font-size: clamp(1.3rem, 5vw, 2rem); }
+  .atp-player-bar strong { flex-basis: calc(100% - 70px); }
+}
