@@ -1,5 +1,7 @@
 import json
 import os
+import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -23,6 +25,11 @@ class MpvPlayer(QObject):
         super().__init__(parent)
         self.executable = executable
         self.pipe_name = f"hls-player-{uuid.uuid4().hex}"
+        self.surface = None
+        self.socket_directory = None
+        if sys.platform == "darwin":
+            self.socket_directory = tempfile.TemporaryDirectory(prefix="atp-", dir="/tmp")
+            self.pipe_name = str(Path(self.socket_directory.name) / "mpv.sock")
         self.pending_load = None
         self.deadline = 0.0
         self.request_id = 0
@@ -58,11 +65,17 @@ class MpvPlayer(QObject):
             self._send_load()
             return
 
-        if not self.executable.is_file():
+        if self.surface is None and not self.executable.is_file():
             self._fail("找不到 mpv 播放组件。")
             return
 
-        if self.process.state() == QProcess.ProcessState.NotRunning:
+        if self.surface is not None:
+            try:
+                self.surface.start(self.pipe_name)
+            except (OSError, RuntimeError) as exc:
+                self._fail(str(exc))
+                return
+        elif self.process.state() == QProcess.ProcessState.NotRunning:
             self.buffer.clear()
             self.requests.clear()
             self.started_entry = None
@@ -107,7 +120,7 @@ class MpvPlayer(QObject):
         self.retry.stop()
         self.load_timer.stop()
         self.pending_load = None
-        if self.socket.state() == QLocalSocket.LocalSocketState.ConnectedState:
+        if self.surface is None and self.socket.state() == QLocalSocket.LocalSocketState.ConnectedState:
             self._send(["quit"])
             self.socket.flush()
             if self.socket.bytesToWrite():
@@ -120,6 +133,9 @@ class MpvPlayer(QObject):
             if not self.process.waitForFinished(1000):
                 self.process.kill()
                 self.process.waitForFinished(1000)
+        if self.surface is not None:
+            self.surface.shutdown()
+            self.socket_directory.cleanup()
 
     def _connect(self):
         if time.monotonic() >= self.deadline:

@@ -1,5 +1,6 @@
 import os
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from threading import Event
@@ -8,10 +9,10 @@ from urllib.parse import urlencode
 
 import shiboken6
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
 
 import desktop
-from keke_online import BASE_URL, OnlineCatalogError, OnlineDetails, OnlineLine, OnlineTitle, RecommendationShelf
+from atp_config import create_application, find_tool
+from keke_online import BASE_URL, CatalogPage, OnlineCatalogError, OnlineDetails, OnlineLine, OnlineTitle, RecommendationShelf
 from media_catalog import MediaItem
 from online_playback import OnlinePlayback
 from resume_store import ResumeStore
@@ -90,6 +91,38 @@ def smoke(window, server, directory, address):
     print(f"Desktop library imported and played local video and HLS, resumed at {saved:.2f}s, and switched episodes.")
 
 
+def smoke_downloads(window, directory, address):
+    """用真实本机 HTTP 链接验证 aria2、HLS 识别和文件保存。"""
+    click(window, "#downloads:not([hidden])")
+    wait_for(window, lambda: window.downloads and window.downloads.isVisible(), "Download panel")
+    panel = window.downloads
+    panel.directory = directory / "downloads"
+
+    def download(url):
+        panel.url.setText(url)
+        panel.submit()
+        job = panel.jobs[-1]
+        wait_for(window, lambda: not job.working, "Download " + url)
+        assert job.result, job.status.text()
+        return job.result
+
+    sample = next(directory.glob("sample*.ts"))
+    direct = address.rsplit("/", 1)[0] + "/" + sample.name
+    first = download(direct)
+    second = download(direct)
+    assert first != second and first.read_bytes() == second.read_bytes() == sample.read_bytes()
+    extensionless = directory / "playlist"
+    extensionless.write_bytes((directory / "sample.m3u8").read_bytes())
+    video = download(address.rsplit("/", 1)[0] + "/playlist")
+    probe = subprocess.run([
+        find_tool("ffmpeg"), "-hide_banner", "-i", str(video),
+        "-map", "0:v:0", "-map", "0:a:0", "-t", "0.1", "-f", "null", "-",
+    ], check=True, capture_output=True, encoding="utf-8", errors="replace").stderr
+    assert "Video:" in probe and "Audio:" in probe and "Duration: 00:00:24." in probe, probe
+    panel.close()
+    print("aria2 downloaded identical HTTP bytes and preserved the first copy. Extensionless HLS produced a 24-second MKV with audio and video.")
+
+
 def smoke_search_filters(window):
     titles = tuple(OnlineTitle(str(1000 + index), f"Filter fixture {index}",
                                category="动漫" if index < 25 else "电影") for index in range(27))
@@ -127,6 +160,42 @@ def smoke_search_filters(window):
             !document.querySelector('.search-pages')
         """), "Switching type resets the page")
     print("Combined category counts, three numbered pages, and detail navigation verified.")
+
+
+def smoke_catalog(window):
+    film = OnlineTitle("1700", "Catalog fixture", rating=8.7)
+    choices = {"genre": (("剧情", "剧情"),), "region": (("美国", "美国"),), "year": (("2020", "2020"),)}
+
+    def catalog(category, genre, region, year, page):
+        assert category == "movies"
+        return CatalogPage((film,), choices, page > 1, page == 1)
+
+    with patch("server.main.catalog_page", side_effect=catalog) as lookup, \
+         patch("server.main.online_details", return_value=OnlineDetails(film, ())):
+        window.page.runJavaScript("location.hash = '#/browse/movies?library=1'")
+        wait_for(window, lambda: evaluate(window, "document.querySelector('.browse-grid .rating')?.textContent === '8.7'"),
+                 "Browse results show the provided score")
+        selected = {"region": "", "genre": "", "year": ""}
+        for name, option in (("region", "美国"), ("genre", "剧情"), ("year", "2020")):
+            selected[name] = option
+            window.page.runJavaScript(f"""
+                (() => {{ const select = document.querySelector('.browse-filters select[name={name}]');
+                select.value = {option!r}; select.dispatchEvent(new Event('change')); }})();
+            """)
+            wait_for(window, lambda: lookup.call_args.args == ("movies", selected["genre"], selected["region"], selected["year"], 1)
+                     and evaluate(window, "!!document.querySelector('.browse-grid .rating')"),
+                     f"Apply the {name} browse filter")
+        click(window, '.search-pages a[href$="page=2"]')
+        wait_for(window, lambda: evaluate(window, "document.querySelector('.search-pages span')?.textContent === '第 2 页'"),
+                 "Advance the filtered catalog page")
+        lookup.assert_called_with("movies", "剧情", "美国", "2020", 2)
+        click(window, ".browse-grid .recommendation-card")
+        click(window, ".online-back")
+        wait_for(window, lambda: evaluate(window, """
+            document.querySelector('.search-pages span')?.textContent === '第 2 页' &&
+            document.querySelector('.browse-filters select[name=region]')?.value === '美国'
+        """), "Return from the title to the filtered catalog page")
+    print("Verified catalog filters, poster scores, pagination and return from detail.")
 
 
 def smoke_local_search_without_online(window):
@@ -218,6 +287,15 @@ def smoke_online(window, address):
         click(window, '.online-results a[href^="#/online/124?"]')
         wait_for(window, lambda: evaluate(window, "!!document.querySelector('.online-line-select')"), "Online lines offered")
         assert evaluate(window, "document.querySelector('.online-line-select').value === 'main'")
+        evaluate(window, "document.querySelector('.online-download-picker select').value = '0'")
+        click(window, ".online-download-picker button")
+        wait_for(window, lambda: window.downloads and window.downloads.url.text().startswith(address),
+                 "Selected online episode opens in the download window")
+        assert attempted == [episodes[0].address]
+        assert window.downloads.url.text() == address + "?episode=1&line="
+        assert window.stack.currentIndex() == 0
+        window.downloads.close()
+        attempted.clear()
         click(window, ".online-title .ep:nth-child(2)")
         wait_for(window, lambda: window.url == address + "?episode=2&line=Backup" and window.playable and window.position > 8,
                  "Automatically switch after an online line failure and resume the same episode")
@@ -269,7 +347,9 @@ def smoke_discovery(window):
         "anime": (RecommendationShelf("日本动漫", "anime", (anime,)),),
     }
     with patch("server.main.recommendations", side_effect=feeds.__getitem__), \
+         patch("server.main.catalog_page", return_value=CatalogPage((), {}, False, False)), \
          patch("server.main.online_details", return_value=OnlineDetails(anime, ())):
+        wait_for(window, lambda: window.page.url().scheme() == "http", "Library startup", timeout=45)
         click(window, ".spotlight-pick:nth-child(2)")
         assert evaluate(window, "document.querySelector('.spotlight-copy h1').textContent") == "Movie 2"
         assert evaluate(window, "document.querySelectorAll('.recommendation-card').length") == 6
@@ -285,7 +365,7 @@ def smoke_discovery(window):
 
 
 def main():
-    application = QApplication([])
+    application = create_application()
     application.setQuitOnLastWindowClosed(False)
     with tempfile.TemporaryDirectory(dir=desktop.DATA) as scratch:
         directory = Path(scratch)
@@ -299,9 +379,13 @@ def main():
                     smoke_discovery(window)
                     with patch("server.main.recommendations", return_value=()):
                         smoke_search_filters(window)
+                        smoke_catalog(window)
                         smoke(window, server, directory, address)
                         smoke_local_search_without_online(window)
                         smoke_online(window, address)
+                        if find_tool("aria2c") and find_tool("ffmpeg"):
+                            window.show_library()
+                            smoke_downloads(window, directory, address)
                 except RuntimeError:
                     results = []
                     window.page.runJavaScript(

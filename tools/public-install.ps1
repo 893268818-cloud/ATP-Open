@@ -38,6 +38,11 @@ if ((Get-ATPVersion $pendingFile) -ne $version) {
     try {
         Write-Host 'Installing pinned ATP dependencies...'
         & (Join-Path $sourcePath 'Setup HLS Player.ps1') -Python $pythonExe -BuildDependencies
+        try {
+            & (Join-Path $PSScriptRoot 'install-download-tools.ps1')
+        } catch {
+            Write-Warning "Optional download tools could not be installed. Playback is still available. $($_.Exception.Message)"
+        }
         Write-Host "Building ATP.exe $version..."
         & (Join-Path $sourcePath '.venv\Scripts\python.exe') -B -m PyInstaller --noconfirm --log-level WARN ATP.spec
         $builtFile = Join-Path $sourcePath 'dist\ATP.exe'

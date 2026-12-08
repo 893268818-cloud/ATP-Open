@@ -12,6 +12,9 @@ mpv = root / "runtime" / "mpv"
 version_file = root / "VERSION"
 version_parts = tuple(int(part) for part in version_file.read_text(encoding="ascii").strip().split(".")) + (0,)
 windows_version = ".".join(map(str, version_parts))
+download_tools = root / "runtime" / "download-tools"
+tool_data = [(str(download_tools / tool), f"runtime/download-tools/{tool}")
+             for tool in ("ffmpeg", "aria2c") if (download_tools / tool / f"{tool}.exe").is_file()]
 
 a = Analysis(
     [str(root / "desktop.py")],
@@ -21,6 +24,7 @@ a = Analysis(
         (str(static), "server/static"),
         (str(mpv / "mpv.exe"), "runtime/mpv"),
         (str(mpv / "d3dcompiler_43.dll"), "runtime/mpv"),
+        *tool_data,
         *collect_data_files("pypinyin"),
     ],
 )

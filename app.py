@@ -1,5 +1,6 @@
 import math
 import sqlite3
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -197,10 +198,16 @@ class PlayerWindow(QMainWindow):
         self.placeholder.setObjectName("placeholder")
         self.placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.screen.addWidget(self.placeholder)
-        self.surface = QWidget()
-        self.surface.setStyleSheet("background: #0c0f14;")
-        self.surface.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors)
-        self.surface.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+        if sys.platform == "darwin":
+            from mac_video import MacVideo
+
+            self.surface = MacVideo()
+            self.player.surface = self.surface
+        else:
+            self.surface = QWidget()
+            self.surface.setStyleSheet("background: #0c0f14;")
+            self.surface.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors)
+            self.surface.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
         self.screen.addWidget(self.surface)
         layout.addWidget(self.screen, 1)
 
@@ -297,7 +304,8 @@ class PlayerWindow(QMainWindow):
         self.loading = True
         self.screen.setCurrentWidget(self.surface)
         self.status.setText("正在连接视频…")
-        self.player.load(url, self.resume_position, int(self.surface.winId()))
+        window_id = 0 if sys.platform == "darwin" else int(self.surface.winId())
+        self.player.load(url, self.resume_position, window_id)
 
     def _reset_timeline(self):
         self.duration = 0
@@ -449,7 +457,8 @@ class PlayerWindow(QMainWindow):
 
 def main():
     application = create_application()
-    application.setFont(QFont("Microsoft YaHei UI", 10))
+    if sys.platform == "win32":
+        application.setFont(QFont("Microsoft YaHei UI", 10))
     application.setStyleSheet(STYLE)
     try:
         window = PlayerWindow(ResumeStore(DATABASE))

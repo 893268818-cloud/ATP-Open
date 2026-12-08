@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from keke_online import BASE_URL, OnlineCatalogError, OnlineDetails, online_details, recommendations, search_titles
+from keke_online import BASE_URL, OnlineCatalogError, OnlineDetails, catalog_page, online_details, recommendations, search_titles
 from media_catalog import MediaItem
 from resume_store import ResumeStore
 
@@ -164,6 +164,25 @@ def online_search(q: str = Query(min_length=1, max_length=80), limit: int = Quer
     except OnlineCatalogError as exc:
         raise HTTPException(502, str(exc)) from exc
     return [asdict(item) for item in matches[:limit]]
+
+
+@app.get("/api/online/catalog/{category}")
+def online_catalog(
+    category: Literal["movies", "series", "anime", "variety", "shorts"],
+    genre: str = Query("", max_length=40),
+    region: str = Query("", max_length=40),
+    year: str = Query("", max_length=40),
+    page: int = Query(1, ge=1, le=10000),
+):
+    """返回分类影片、片源提供的筛选选项和翻页状态。"""
+    try:
+        result = catalog_page(category, genre, region, year, page)
+    except OnlineCatalogError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    for key, value in (("genre", genre), ("region", region), ("year", year)):
+        if value and not any(option == value for option, _ in result.filters[key]):
+            raise HTTPException(422, "片源未提供所选筛选条件，请清空后重试。")
+    return asdict(result)
 
 
 @app.get("/api/online/titles/{work_id}")
@@ -466,21 +485,28 @@ def save_progress(request: Request, episode_id: int, body: ProgressIn):
     if not math.isfinite(body.seconds):
         raise HTTPException(422, "进度无效")
     services = svc(request)
-    with services.db.connect() as db:
-        row = _episode(db, episode_id)
-        db.execute(
-            """INSERT INTO progress (progress_key, seconds, duration, updated_at) VALUES (?, ?, ?, ?)
-               ON CONFLICT(progress_key) DO UPDATE SET seconds=excluded.seconds,
-                 duration=COALESCE(excluded.duration, progress.duration), updated_at=excluded.updated_at""",
-            (row["progress_key"], body.seconds, body.duration, time.time()))
-    finished = _finished({"seconds": body.seconds, "duration": body.duration})
-    services.desktop_progress.save(row["progress_key"], 0 if finished else body.seconds)  # 桌面端同步续播
+    with services.db.write_lock:
+        with services.db.connect() as db:
+            row = _episode(db, episode_id)
+            db.execute(
+                """INSERT INTO progress (progress_key, seconds, duration, updated_at) VALUES (?, ?, ?, ?)
+                   ON CONFLICT(progress_key) DO UPDATE SET seconds=excluded.seconds,
+                     duration=COALESCE(excluded.duration, progress.duration), updated_at=excluded.updated_at""",
+                (row["progress_key"], body.seconds, body.duration, time.time()))
+        finished = _finished({"seconds": body.seconds, "duration": body.duration})
+        services.desktop_progress.save(row["progress_key"], 0 if finished else body.seconds)  # 桌面端同步续播
     return Response(status_code=204)
 
 
 @app.delete("/api/titles/{title_id}/progress", status_code=204)
 def clear_progress(request: Request, title_id: int):
-    with svc(request).db.connect() as db:
+    """清除影片各集在片库和桌面播放器中的续播进度。"""
+    services = svc(request)
+    with services.db.write_lock, services.db.connect() as db:
+        episodes = db.execute(
+            "SELECT progress_key, address FROM episode WHERE title_id=?", (title_id,),
+        ).fetchall()
+        services.desktop_progress.reset({key for episode in episodes for key in episode if key})
         db.execute("DELETE FROM progress WHERE progress_key IN "
                    "(SELECT progress_key FROM episode WHERE title_id=?)", (title_id,))
     return Response(status_code=204)

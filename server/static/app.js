@@ -68,13 +68,19 @@ async function titleDetail(id, fresh = false) {
 
 /* ============ 卡片与悬停预览 ============ */
 
+function ratingBadge(rating, label = "评分") {
+  if (!Number.isFinite(rating) || rating <= 0) return null;
+  const score = rating.toFixed(1);
+  return h("span", { class: "corner rating", role: "img", "aria-label": `${label} ${score} 分`, title: `${label} ${score} 分` }, score);
+}
+
 function posterCard(item, { progress } = {}) {
   const sub = [item.year, SEARCH_KINDS[item.search_kind] || kindName(item.kind), item.kind === "series" ? `${item.episode_count} 集` : null]
     .filter(Boolean).join(" · ");
   const card = h("a", { class: "card", href: `#/title/${item.id}` },
     h("div", { class: "poster" },
       h("img", { src: item.poster, alt: "", loading: "lazy" }),
-      item.rating ? h("span", { class: "corner rating" }, item.rating.toFixed(1)) : null,
+      ratingBadge(item.rating),
       progress != null ? h("div", { class: "progress" }, h("i", { style: `width:${progress}%` })) : null),
     h("div", { class: "label" }, item.name),
     h("div", { class: "sub" }, sub));
@@ -195,10 +201,11 @@ function onlinePath(item, { q, from, back, resume } = {}) {
   return `#/online/${item.id}?${params}`;
 }
 
-function onlineArt(item, loading = "eager") {
-  return h("span", { class: "online-art", "aria-hidden": "true" }, item.poster ? h("img", {
+function onlineArt(item, loading = "eager", showRating = true) {
+  const badge = showRating ? ratingBadge(item.rating, "豆瓣评分（片源提供）") : null;
+  return h("span", { class: "online-art", "aria-hidden": badge ? null : "true" }, item.poster ? h("img", {
     src: item.poster, alt: "", loading, decoding: "async", onerror: (e) => { e.currentTarget.hidden = true; },
-  }) : null);
+  }) : null, badge);
 }
 
 function keywordHighlight(text, query) {
@@ -216,6 +223,9 @@ const search = {
 
   init() {
     const { input } = this;
+    const mac = navigator.platform.startsWith("Mac");
+    $("#search-shortcut").textContent = mac ? "⌘ K" : "Ctrl K";
+    input.setAttribute("aria-keyshortcuts", mac ? "Meta+K /" : "Control+K /");
     const inputChanged = (event) => {
       this.close();
       if (!event.isComposing) this.timer = setTimeout(() => this.fetch(), 120);
@@ -304,7 +314,9 @@ const search = {
       } else if (!data.items.length && !data.online?.length && !data.localError) {
         rows.push(h("div", { class: "suggest-empty" }, `没有找到「${q}」。`,
           data.suggestion ? h("span", {}, " 你要找的是 ",
-            h("a", { onclick: () => this.setQuery(data.suggestion) }, data.suggestion), "？") : null));
+            this.register(h("button", { type: "button", class: "suggest-correction",
+              onclick: () => this.setQuery(data.suggestion) }, data.suggestion),
+            { key: "correction", correction: data.suggestion }), "？") : null));
       }
       rows.push(this.register(h("button", { class: "suggest-all", onclick: () => this.submit() },
         "查看全部搜索结果 →"), { key: "all-results" }));
@@ -349,7 +361,7 @@ const search = {
   onlineOption(item, q) {
     const el = h("div", { class: "suggest-item online-suggestion", onclick: () => {
       if (this.input.value.trim() === q) this.choose(item, true);
-    } }, onlineArt(item), h("div", {},
+    } }, onlineArt(item, "eager", false), h("div", {},
       h("div", { class: "name" }, keywordHighlight(item.name, q),
         MATCH_NAMES[item.matched] ? h("span", { class: "badge" }, MATCH_NAMES[item.matched]) : null),
       h("div", { class: "meta" }, [item.category, ...item.tags.slice(0, 2)].filter(Boolean).join(" · "))));
@@ -372,7 +384,7 @@ const search = {
 
   showOnlinePreview(item) {
     this.preview.replaceChildren(h("div", { class: "online-preview" },
-      h("div", { class: "online-preview-head" }, onlineArt(item),
+      h("div", { class: "online-preview-head" }, onlineArt(item, "eager", false),
         h("div", {}, h("h4", {}, item.name),
           h("div", { class: "muted" }, [item.category, ...item.tags.slice(0, 2)].filter(Boolean).join(" · ")))),
       item.overview ? h("p", {}, item.overview) : null,
@@ -414,6 +426,7 @@ const search = {
       const option = this.keyboardChoice ? this.options[this.active] : null;
       if (option?.item) this.choose(option.item, option.onlineTitle);
       else if (option?.term) this.setQuery(option.term, true);
+      else if (option?.correction) this.setQuery(option.correction);
       else this.submit();
     } else if (e.key === "Escape") {
       if (!this.box.hidden) this.close(); else this.input.blur();
@@ -555,7 +568,7 @@ function movieSpotlight(items) {
   const stage = h("div", { class: "spotlight-stage" });
   const picks = items.map((item, index) => h("button", {
     class: "spotlight-pick", "aria-pressed": "false", onclick: () => select(index),
-  }, onlineArt(item), h("span", {}, item.name)));
+  }, onlineArt(item, "eager", false), h("span", {}, item.name)));
 
   function select(index) {
     if (selected === index) return;
@@ -589,11 +602,20 @@ function movieSpotlight(items) {
     picks.length > 1 ? h("div", { class: "spotlight-picks", "aria-label": "切换推荐电影" }, picks) : null);
 }
 
+const shelfScrollControls = new WeakMap();
+const shelfResize = new ResizeObserver((entries) => {
+  for (const { target } of entries) shelfScrollControls.get(target)?.();
+});
+
+function onlinePosterCard(item, from, back) {
+  return h("a", { class: "recommendation-card", href: onlinePath(item, { from, back }), title: item.name },
+    onlineArt(item, "lazy"), h("div", { class: "recommendation-name" }, item.name),
+    item.status ? h("div", { class: "recommendation-status muted" }, item.status) : null);
+}
+
 function recommendationShelf(label, items, from, category) {
-  const posters = h("div", { class: "recommendation-list", "aria-label": label }, items.map((item) =>
-    h("a", { class: "recommendation-card", href: onlinePath(item, { from }), title: item.name },
-      onlineArt(item, "lazy"), h("div", { class: "recommendation-name" }, item.name),
-      item.status ? h("div", { class: "recommendation-status muted" }, item.status) : null)));
+  const posters = h("div", { class: "recommendation-list", "aria-label": label },
+    items.map((item) => onlinePosterCard(item, from)));
   const shift = (direction) => posters.scrollBy({ left: direction * Math.max(160, posters.clientWidth - 160), behavior: "smooth" });
   const previous = h("button", { class: "shelf-arrow", "aria-label": `${label}上一组`, disabled: true,
     onclick: () => shift(-1) }, "‹");
@@ -606,28 +628,99 @@ function recommendationShelf(label, items, from, category) {
     next.disabled = posters.scrollLeft >= overflow - 2;
   }
   posters.addEventListener("scroll", syncControls, { passive: true });
-  requestAnimationFrame(syncControls);
+  shelfScrollControls.set(posters, syncControls);
+  shelfResize.observe(posters);
   return h("section", { class: "recommendation-shelf" },
     h("header", { class: "shelf-heading" }, h("h2", {}, label),
       category ? h("a", { href: `#/browse/${category}` }, `更多${browseCategories[category]} ›`) : null, controls), posters);
 }
 
-async function renderBrowse(category) {
+const browseFilterNames = { region: "国家/地区", genre: "类型", year: "年份" };
+const browseFilterOptions = new Map();
+
+async function renderBrowse(category, params) {
   const label = browseCategories[category];
   document.title = `${label} · ATP`;
+  const base = `#/browse/${category}`;
+  const requestedHash = location.hash;
+  const state = Object.fromEntries(Object.keys(browseFilterNames).map((key) => [key, params.get(key) || ""]));
+  const page = Math.min(10000, Math.max(1, Math.floor(Number(params.get("page"))) || 1));
+  const filtered = Object.values(state).some(Boolean);
+  const library = params.get("library") === "1" || filtered || page > 1;
+  const libraryLink = (patch = {}) => {
+    const query = new URLSearchParams(Object.entries({ library: "1", ...state, ...patch }).filter(([, value]) => value));
+    return `${base}?${query}`;
+  };
   const sections = h("div", { class: "browse-content" });
-  const links = h("nav", { class: "browse-shelf-links", "aria-label": `${label}推荐分组` });
+  const links = h("nav", { class: "browse-shelf-links", "aria-label": `${label}推荐分组`, hidden: true });
+  const pendingOptions = browseFilterOptions.get(category);
+  const activeFilter = document.activeElement?.closest(`[data-browse-category="${category}"] select`)?.name;
+  const controls = Object.keys(browseFilterNames).map((key) => h("select", {
+    name: key, disabled: true, onchange: (event) => { location.hash = libraryLink({ [key]: event.target.value }); },
+  }, h("option", {}, state[key] || "全部")));
+  const filters = h("section", { class: "browse-filters", "aria-label": "在线片库筛选" },
+    Object.values(browseFilterNames).map((name, index) => h("label", {}, h("span", {}, name), controls[index])),
+    h("button", { class: "ghost", disabled: !filtered, onclick: () => { location.hash = `${base}?library=1`; } }, "清空筛选"));
   const localKind = { movies: "movie", series: "series" }[category];
-  view.replaceChildren(h("div", { class: `discover-layout browse-page browse-${category}` },
-    h("header", { class: "browse-masthead" }, h("h1", {}, label), links,
-      localKind ? h("a", { class: "ghost", href: `#/search?kind=${localKind}` }, `本地${label}`) : null), sections));
-  await loadRecommendations(sections, category, (shelves) => {
-    const groups = shelves.map((shelf) => recommendationShelf(shelf.title, shelf.items, category));
-    links.replaceChildren(...shelves.map((shelf, index) => h("button", { class: "ghost",
-      onclick: () => groups[index].scrollIntoView({ behavior: "smooth", block: "start" }),
-    }, shelf.title)));
-    return groups;
-  });
+  view.replaceChildren(h("div", { class: `discover-layout browse-page browse-${category}`, "data-browse-category": category },
+    h("header", { class: "browse-masthead" }, h("h1", {}, label),
+      h("nav", { class: "browse-modes", "aria-label": `${label}浏览方式` },
+        h("a", { class: "ghost", href: base, "aria-current": library ? null : "page" }, "推荐"),
+        h("a", { class: "ghost", href: libraryLink(page > 1 ? { page } : {}), "aria-current": library ? "page" : null }, "影片库")),
+      localKind ? h("a", { class: "ghost", href: `#/search?kind=${localKind}` }, `本地${label}`) : null),
+    filters, links, sections));
+
+  function showFilters(options) {
+    for (const control of controls) {
+      const choices = options[control.name] || [];
+      const current = state[control.name];
+      control.replaceChildren(h("option", { value: "" }, choices.length || current ? "全部" : "片源未提供"),
+        ...choices.map(([value, text]) => h("option", { value }, text)),
+        current && !choices.some(([value]) => value === current) ? h("option", { value: current }, `${current}（不可用）`) : null);
+      control.value = current;
+      control.disabled = !choices.length && !current;
+    }
+  }
+  if (pendingOptions) {
+    showFilters(pendingOptions);
+    controls.find((control) => control.name === activeFilter)?.focus({ preventScroll: true });
+  }
+
+  if (library) {
+    sections.replaceChildren(h("div", { class: "discover-loading skeleton", role: "status" }, "正在加载影片库…"));
+  } else {
+    loadRecommendations(sections, category, (shelves) => {
+      const groups = shelves.map((shelf) => recommendationShelf(shelf.title, shelf.items, category));
+      links.replaceChildren(...shelves.map((shelf, index) => h("button", { class: "ghost",
+        onclick: () => groups[index].scrollIntoView({ behavior: "smooth", block: "start" }),
+      }, shelf.title)));
+      links.hidden = false;
+      return groups;
+    });
+  }
+
+  try {
+    const query = new URLSearchParams(Object.entries({ ...state, page }).filter(([, value]) => value));
+    const data = await api(`/api/online/catalog/${category}?${query}`);
+    if (!sections.isConnected || location.hash !== requestedHash) return;
+    browseFilterOptions.set(category, data.filters);
+    showFilters(data.filters);
+    if (!library) return;
+    const back = libraryLink(page > 1 ? { page } : {});
+    sections.replaceChildren(
+      data.items.length ? h("div", { class: "grid browse-grid" }, data.items.map((item) => onlinePosterCard(item, category, back))) :
+        h("p", { class: "empty", role: "status" }, "没有符合条件的影片，可调整筛选条件。"),
+      data.has_previous || data.has_next ? h("nav", { class: "search-pages", "aria-label": "影片库分页" },
+        data.has_previous ? h("a", { class: "ghost", href: libraryLink(page > 2 ? { page: page - 1 } : {}) }, "上一页") : null,
+        h("span", { class: "muted" }, `第 ${page} 页`),
+        data.has_next && page < 10000 ? h("a", { class: "ghost", href: libraryLink({ page: page + 1 }) }, "下一页") : null) : null);
+  } catch (error) {
+    if (!sections.isConnected || location.hash !== requestedHash) return;
+    const message = h("div", { class: library ? "discover-unavailable" : "browse-filter-error muted", role: "status" },
+      h("span", {}, error.message || "在线片库暂时无法加载。"), h("button", { class: "ghost", onclick: route }, "重试"));
+    if (library) sections.replaceChildren(message);
+    else filters.after(message);
+  }
 }
 
 function rail(title, items, more) {
@@ -757,11 +850,11 @@ async function renderOnlineTitle(id, params) {
   const name = params.get("name") || "";
   const q = params.get("q") || name;
   const from = params.get("from");
-  const searchBack = params.get("back");
+  const returnPath = params.get("back");
   const fromCategory = Object.hasOwn(browseCategories, from);
   const back = from === "home" ? ["返回首页", "#/"] : fromCategory ?
-    [`返回${browseCategories[from]}`, `#/browse/${from}`] :
-    ["返回搜索", searchBack?.startsWith("#/search?") ? searchBack : `#/search?${new URLSearchParams({ q })}`];
+    [`返回${browseCategories[from]}`, returnPath?.startsWith(`#/browse/${from}?`) ? returnPath : `#/browse/${from}`] :
+    ["返回搜索", returnPath?.startsWith("#/search?") ? returnPath : `#/search?${new URLSearchParams({ q })}`];
   const content = h("div", {}, h("div", { class: "online-detail-loading", role: "status" }, "正在加载剧集详情…"));
   view.replaceChildren(h("article", { class: "online-title" },
     h("a", { class: "online-back", href: back[1] }, `← ${back[0]}`), content));
@@ -801,6 +894,16 @@ function renderOnlineEpisodes(content, title, selectLine) {
   };
   const playButton = episodes.length ? h("button", { class: "primary", onclick: () => play(startIndex) },
     `▶ ${resumeIndex >= 0 ? "继续播放" : "播放"}${episodes[startIndex].episode ? ` ${episodes[startIndex].episode}` : ""}`) : null;
+  const canDownload = episodes.length && window.desktopBridge;
+  const downloadPicker = canDownload && episodes.length > 1 ? h("select", {
+    "aria-label": "要下载的剧集",
+  }, episodes.map((item, index) => h("option", {
+    value: String(index), selected: index === startIndex,
+  }, item.episode || "正片"))) : null;
+  const downloadButton = canDownload ? h("button", { class: "ghost", onclick: () => {
+    const index = downloadPicker ? Number(downloadPicker.value) : startIndex;
+    desktop.send("download-online", { ref: title.playback_ref, line: title.line_id, index });
+  } }, downloadPicker ? "下载所选集" : `下载 ${episodes[startIndex].episode || "正片"}`) : null;
   const sourceLink = h("a", { class: "ghost", href: title.source_url, rel: "noopener noreferrer" }, "打开来源网页");
   const credits = [["导演", title.director], ["主演", title.cast], ["首映", title.release]];
   const hero = h("section", { class: "online-detail-card" }, onlineArt(title),
@@ -811,7 +914,7 @@ function renderOnlineEpisodes(content, title, selectLine) {
       title.overview ? h("div", { class: "online-synopsis" }, h("h2", {}, "剧情简介"), h("p", {}, title.overview)) : null,
       h("dl", { class: "online-credits" }, credits.filter(([, value]) => value && value !== "未知").flatMap(([label, value]) =>
         [h("dt", {}, label), h("dd", {}, value)])),
-      playButton ? h("div", { class: "online-detail-actions" }, playButton, sourceLink) :
+      playButton ? h("div", { class: "online-detail-actions" }, playButton, downloadPicker ? null : downloadButton, sourceLink) :
         h("div", { class: "online-unavailable" }, h("p", { class: "muted", role: "status" }, "当前片源暂无可播放剧集。"),
           sourceLink)));
   if (!episodes.length) {
@@ -830,6 +933,8 @@ function renderOnlineEpisodes(content, title, selectLine) {
     switchingLine = true;
     linePicker.disabled = true;
     playButton.disabled = true;
+    if (downloadButton) downloadButton.disabled = true;
+    if (downloadPicker) downloadPicker.disabled = true;
     grid.inert = true;
     lineStatus.textContent = "正在切换线路…";
     lineStatus.hidden = false;
@@ -841,6 +946,8 @@ function renderOnlineEpisodes(content, title, selectLine) {
       linePicker.disabled = false;
       linePicker.value = title.line_id;
       playButton.disabled = false;
+      if (downloadButton) downloadButton.disabled = false;
+      if (downloadPicker) downloadPicker.disabled = false;
       grid.inert = false;
       lineStatus.textContent = error.message || "切换线路失败，请重试。";
     }
@@ -862,7 +969,8 @@ function renderOnlineEpisodes(content, title, selectLine) {
   });
   content.replaceChildren(hero, h("section", { class: "episodes online-episodes" },
     h("header", {}, h("h2", {}, "选集"), h("span", { class: "muted" }, `${episodes.length} 集可选`),
-      lineControl, episodes.length > 10 ? filter : null),
+      lineControl, episodes.length > 10 ? filter : null,
+      downloadPicker ? h("div", { class: "online-download-picker" }, downloadPicker, downloadButton) : null),
     lineStatus, grid, message));
 }
 
@@ -898,6 +1006,7 @@ async function renderTitle(id) {
   drawSeason();
 
   const started = d.episodes.some((e) => e.seconds > 0);
+  const clearStatus = h("p", { class: "muted", role: "status", hidden: true });
   view.replaceChildren(
     h("section", { class: "detail" },
       h("div", { class: "hero-bg", style: `background-image:url("${d.backdrop || d.poster}")` }),
@@ -914,15 +1023,25 @@ async function renderTitle(id) {
           h("div", { class: "cta" },
             d.resume ? h("button", { class: "primary", onclick: () => openPlayer(d.resume.episode_id) },
               `▶ ${started ? "继续播放" : "播放"}${d.resume.label ? " " + d.resume.label : ""}`) : null,
-            started ? h("button", { class: "ghost", onclick: async () => {
-              await api(`/api/titles/${d.id}/progress`, { method: "DELETE" }); route();
-            } }, "清除进度") : null)))),
+            started ? h("button", { class: "ghost", onclick: async (event) => {
+              const button = event.currentTarget;
+              button.disabled = true;
+              try {
+                await api(`/api/titles/${d.id}/progress`, { method: "DELETE" });
+                if (location.hash === pageHash) route();
+              } catch (error) {
+                clearStatus.textContent = error.message;
+                clearStatus.hidden = false;
+                button.disabled = false;
+              }
+            } }, "清除进度") : null),
+          clearStatus))),
     d.kind === "series" ? h("section", { class: "episodes" }, h("div", { class: "row" }, h("h2", {}, "选集"), tabs, grid)) : null);
 }
 
 async function renderSources() {
   const list = h("div");
-  const msg = h("div", { class: "form-msg" });
+  const msg = h("div", { class: "form-msg", role: "status" });
   const version = h("span", { class: "muted" }, "ATP");
   const update = h("a", { class: "ghost",
     href: "https://github.com/893268818-cloud/ATP-Open/releases/latest", rel: "noopener noreferrer" }, "查看更新");
@@ -931,22 +1050,41 @@ async function renderSources() {
   }).catch(() => {});
   let poll = 0;
 
+  function sourceMessage(text, error = false) {
+    msg.className = error ? "form-msg error" : "form-msg";
+    msg.textContent = text;
+  }
+
+  async function changeSource(button, path, method, success) {
+    button.disabled = true;
+    try {
+      await api(path, { method });
+      titleCache.clear();
+      sourceMessage(success);
+      await refresh();
+    } catch (error) {
+      sourceMessage(error.message, true);
+      button.disabled = false;
+    }
+  }
+
   async function refresh() {
     const sources = await api("/api/sources");
     list.replaceChildren(...(sources.length ? sources.map((s) => h("div", { class: "source" },
       h("div", {}, h("strong", {}, s.name), h("span", { class: "badge" }, s.kind === "folder" ? "文件夹" : "M3U")),
       h("div", { class: "actions" },
-        h("button", { class: "ghost", onclick: async () => { await api(`/api/sources/${s.id}/scan`, { method: "POST" }); refresh(); } }, "重新扫描"),
-        h("button", { class: "ghost", onclick: async () => {
+        h("button", { class: "ghost", onclick: (event) =>
+          changeSource(event.currentTarget, `/api/sources/${s.id}/scan`, "POST", "已开始重新扫描。") }, "重新扫描"),
+        h("button", { class: "ghost", onclick: (event) => {
           if (!confirm(`移除「${s.name}」？只会从片库移除索引，不会删除任何文件。`)) return;
-          await api(`/api/sources/${s.id}`, { method: "DELETE" }); titleCache.clear(); refresh();
+          changeSource(event.currentTarget, `/api/sources/${s.id}`, "DELETE", "已从片库移除。");
         } }, "移除")),
       h("div", {},
         h("span", { class: `status ${s.status}` }, { ready: `已索引 ${s.item_count} 个条目`, scanning: "扫描中…", pending: "等待扫描", error: s.message || "扫描失败" }[s.status]),
         h("div", { class: "path" }, s.path)))) : [h("p", { class: "muted" }, "还没有片源。")]));
     clearTimeout(poll);
     if (sources.some((s) => s.status === "scanning" || s.status === "pending") && location.hash.startsWith("#/sources")) {
-      poll = setTimeout(refresh, 800);
+      poll = setTimeout(() => refresh().catch((error) => sourceMessage(error.message, true)), 800);
     }
   }
 
@@ -954,9 +1092,8 @@ async function renderSources() {
     h("button", { class: "primary", onclick: () => desktop.send("add-source", { kind: "folder" }) }, "＋ 添加视频文件夹…"),
     h("button", { class: "ghost", onclick: () => desktop.send("add-source", { kind: "playlist" }) }, "＋ 添加 M3U 片库…"));
   window.desktopSourceMessage = (text, error) => {
-    msg.className = error ? "form-msg error" : "form-msg";
-    msg.textContent = text;
-    refresh();
+    sourceMessage(text, error);
+    refresh().catch((failure) => sourceMessage(failure.message, true));
   };
 
   view.replaceChildren(h("section", { class: "sources" },
@@ -984,9 +1121,18 @@ const desktop = {
   },
 };
 
+function enableDownloads() {
+  const downloads = $("#downloads");
+  downloads.hidden = false;
+  downloads.addEventListener("click", () => desktop.send("downloads"));
+}
+if (window.desktopBridge) enableDownloads();
+else document.addEventListener("atp-desktop-ready", enableDownloads, { once: true });
+
 /** 交给内置 mpv 播放器（支持 MKV / HEVC 等全部格式）。 */
 function openPlayer(episodeId) {
   hideHover();
+  search.close();
   desktop.send("play", { episode: episodeId });
 }
 
@@ -1014,6 +1160,8 @@ async function route() {
   const params = new URLSearchParams(query);
 
   hideHover();
+  search.close();
+  shelfResize.disconnect();
   document.title = "ATP";
   const activeCategory = parts[0] === "browse" ? parts[1] : parts[0] === "online" ? params.get("from") : null;
   document.querySelectorAll("[data-nav]").forEach((a) => {
@@ -1030,7 +1178,7 @@ async function route() {
   scrollTo(0, 0);
   try {
     if (!parts.length) await renderHome();
-    else if (parts[0] === "browse" && Object.hasOwn(browseCategories, parts[1])) await renderBrowse(parts[1]);
+    else if (parts[0] === "browse" && Object.hasOwn(browseCategories, parts[1])) await renderBrowse(parts[1], params);
     else if (parts[0] === "search") await renderSearch(params);
     else if (parts[0] === "title") await renderTitle(Number(parts[1]));
     else if (parts[0] === "online") await renderOnlineTitle(Number(parts[1]), params);

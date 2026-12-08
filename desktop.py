@@ -1,4 +1,4 @@
-"""ATP 桌面程序入口（Windows）。
+"""ATP 桌面程序入口。
 
 一个窗口两页：
   片库页  Qt WebEngine 显示片库界面（server/static），后端在本进程内启动，只监听 127.0.0.1 随机端口，
@@ -13,7 +13,9 @@ import os
 import secrets
 import socket
 import sqlite3
+import sys
 import threading
+import time
 import urllib.request
 from urllib.error import HTTPError, URLError
 
@@ -43,13 +45,17 @@ from PySide6.QtWidgets import (  # noqa: E402
 )
 
 from app import DATABASE, STYLE, PlayerWindow  # noqa: E402
+from downloads import DownloadsDialog, link_kind  # noqa: E402
 from keke_online import OnlineDetails, OnlineLine  # noqa: E402
 from media_catalog import MediaItem, normalized  # noqa: E402
+from online_playback import OnlinePlayback  # noqa: E402
 from resume_store import OnlineResume, ResumeStore  # noqa: E402
 
 log = logging.getLogger("hls.desktop")
 NEXT_EPISODE_DELAY = 3000
 AUTO_LINE_LIMIT = 3
+PREVIOUS_KEY = QKeySequence("Ctrl+Left")
+NEXT_KEY = QKeySequence("Ctrl+Right")
 
 DESKTOP_STYLE = STYLE + """
 QWidget#playerbar QPushButton { padding: 7px 14px; }
@@ -144,6 +150,7 @@ if (location.origin === {json.dumps(origin.toString())}) {{
   window.desktopBridge = new Promise(resolve => {{
     new QWebChannel(qt.webChannelTransport, channel => resolve(channel.objects.library));
   }});
+  document.dispatchEvent(new Event("atp-desktop-ready"));
 }}
 """)
         self.scripts().insert(script)
@@ -166,6 +173,8 @@ class DesktopWindow(PlayerWindow):
     def __init__(self, store: ResumeStore, server: EmbeddedServer):
         super().__init__(store)
         self.server = server
+        self.downloads = None
+        self.download_resolver = None
         self.episode = None
         self.online_details: OnlineDetails | None = None
         self.online_line: OnlineLine | None = None
@@ -247,28 +256,35 @@ class DesktopWindow(PlayerWindow):
         self.auto_line_button.hide()
         row.addWidget(self.auto_line_button)
         self.prev_button = QPushButton("上一集")
+        self.prev_button.setToolTip(f"上一集 ({PREVIOUS_KEY.toString(QKeySequence.SequenceFormat.NativeText)})")
         self.prev_button.clicked.connect(lambda: self._play_sibling("previous"))
         row.addWidget(self.prev_button)
         self.next_button = QPushButton("下一集")
-        self.next_button.setToolTip("下一集 (Ctrl+→)")
+        self.next_button.setToolTip(f"下一集 ({NEXT_KEY.toString(QKeySequence.SequenceFormat.NativeText)})")
         self.next_button.clicked.connect(lambda: self._play_sibling("next"))
         row.addWidget(self.next_button)
-        full = QPushButton("全屏")
-        full.setToolTip("全屏 (F11)")
-        full.clicked.connect(self._toggle_fullscreen)
-        row.addWidget(full)
+        self.download_button = QPushButton("下载")
+        self.download_button.setEnabled(False)
+        self.download_button.clicked.connect(self._download_current)
+        row.addWidget(self.download_button)
+        self.full_button = QPushButton("全屏")
+        self.full_button.setFixedWidth(98)
+        self.full_button.setToolTip("全屏 (F11)")
+        self.full_button.clicked.connect(self._toggle_fullscreen)
+        row.addWidget(self.full_button)
         return bar
 
     def _build_shortcuts(self):
         QShortcut(QKeySequence(Qt.Key.Key_F11), self, self._toggle_fullscreen)
+        QShortcut(QKeySequence("Ctrl+J"), self, self._show_downloads)
         # 只在播放页生效，避免在片库搜索框里打空格、方向键时被截走
         self.player_shortcuts = [
             QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self._escape),
             QShortcut(QKeySequence(Qt.Key.Key_Space), self, lambda: self.playable and self.player.set_paused(not self.paused)),
             QShortcut(QKeySequence(Qt.Key.Key_Right), self, lambda: self._nudge(10)),
             QShortcut(QKeySequence(Qt.Key.Key_Left), self, lambda: self._nudge(-10)),
-            QShortcut(QKeySequence("Ctrl+Right"), self, lambda: self._play_sibling("next")),
-            QShortcut(QKeySequence("Ctrl+Left"), self, lambda: self._play_sibling("previous")),
+            QShortcut(NEXT_KEY, self, lambda: self._play_sibling("next")),
+            QShortcut(PREVIOUS_KEY, self, lambda: self._play_sibling("previous")),
         ]
         self._enable_player_shortcuts(False)
 
@@ -276,13 +292,15 @@ class DesktopWindow(PlayerWindow):
         for shortcut in self.player_shortcuts:
             shortcut.setEnabled(enabled)
 
-    def _wait_for_server(self, attempts: int = 0):
+    def _wait_for_server(self, deadline: float | None = None):
+        if deadline is None:
+            deadline = time.monotonic() + 30
         if self.server.ready:
             self.view.load(QUrl(self.server.base + "/"))
-        elif attempts > 150 or not self.server.thread.is_alive():
+        elif time.monotonic() >= deadline or not self.server.thread.is_alive():
             QMessageBox.critical(self, APP_NAME, f"片库服务启动失败，详情见 {DATA / 'app.log'}。")
         else:
-            QTimer.singleShot(40, lambda: self._wait_for_server(attempts + 1))
+            QTimer.singleShot(50, lambda: self._wait_for_server(deadline))
 
     # ---------- 来自片库页的动作 ----------
 
@@ -290,7 +308,7 @@ class DesktopWindow(PlayerWindow):
         try:
             if action == "play":
                 self.play_episode(int(params["episode"]))
-            elif action == "play-online":
+            elif action in {"play-online", "download-online"}:
                 details = self.server.playback_title(params["ref"])
                 if details is None:
                     raise ApiError("剧集列表已过期，请刷新详情后重新选集。")
@@ -298,13 +316,57 @@ class DesktopWindow(PlayerWindow):
                 index = int(params["index"])
                 if line is None or not 0 <= index < len(line.episodes):
                     raise ApiError("这条线路上没有找到所选剧集。")
-                self.play_online_episode(line, index, details=details)
+                if action == "play-online":
+                    self.play_online_episode(line, index, details=details)
+                else:
+                    self._resolve_download(line.episodes[index])
+            elif action == "downloads":
+                self._show_downloads()
             elif action == "add-source":
                 self._add_source(params.get("kind", "folder"))
         except (KeyError, TypeError, ValueError):
             log.warning("bad action: %s", action)
         except ApiError as exc:
             QMessageBox.warning(self, APP_NAME, str(exc))
+
+    def _show_downloads(self, address="", title=""):
+        """打开下载面板，并在有具体剧集时预填地址。"""
+        if self.downloads is None:
+            self.downloads = DownloadsDialog(self)
+            self.downloads.finished.connect(self._dismiss_downloads)
+        self.downloads.present(address, title)
+
+    def _resolve_download(self, item: MediaItem):
+        """使用独立的网页解析任务获取所选剧集的媒体链接。"""
+        self._show_downloads()
+        self.downloads.set_resolving(True)
+        if self.download_resolver is None:
+            self.download_resolver = OnlinePlayback(self)
+            self.download_resolver.ready.connect(lambda media, address: self._show_downloads(address, media.label))
+            self.download_resolver.failed.connect(self._download_resolve_failed)
+        self.download_resolver.open(item)
+
+    def _download_resolve_failed(self, message, _):
+        """解析失败后可重新粘贴地址或选择其他剧集。"""
+        self.downloads.set_resolving(False)
+        self.downloads.set_message(message)
+
+    def _dismiss_downloads(self):
+        """关面板时取消尚未确认的剧集解析，保留实际下载任务。"""
+        if self.download_resolver is not None and self.download_resolver.item is not None:
+            self.download_resolver.reset()
+            self.downloads.set_resolving(False)
+            self.downloads.set_message("")
+
+    def _download_current(self):
+        """将当前剧集已经解析出的地址交给下载面板。"""
+        if link_kind(self.url):
+            self._dismiss_downloads()
+            self._show_downloads(self.url, self.player_title.text())
+
+    def _play(self, url, *args, **kwargs):
+        self.download_button.setEnabled(bool(link_kind(url)))
+        super()._play(url, *args, **kwargs)
 
     def _add_source(self, kind: str):
         if kind == "playlist":
@@ -453,6 +515,7 @@ class DesktopWindow(PlayerWindow):
                 return
 
     def _show_player(self, label: str, has_previous: bool, has_next: bool):
+        self.download_button.setEnabled(False)
         self.player_title.setText(label)
         self.player_title.setToolTip(label)
         self.prev_button.setEnabled(has_previous)
@@ -566,8 +629,20 @@ class DesktopWindow(PlayerWindow):
     def _toggle_fullscreen(self):
         self.showNormal() if self.isFullScreen() else self.showFullScreen()
 
+    def changeEvent(self, event):
+        """窗口全屏状态变化后同步按钮文字和快捷键提示。"""
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "full_button"):
+            label = "退出全屏" if self.isFullScreen() else "全屏"
+            self.full_button.setText(label)
+            self.full_button.setToolTip(f"{label} (F11)")
+
     def closeEvent(self, event):
         self.next_timer.stop()
+        if self.download_resolver is not None:
+            self.download_resolver.close()
+        if self.downloads is not None:
+            self.downloads.shutdown()
         super().closeEvent(event)
         # 网页必须先于其 profile 销毁，否则 Qt WebEngine 会在退出时报错
         self.view.setPage(QWebEnginePage(self.view))
@@ -576,7 +651,8 @@ class DesktopWindow(PlayerWindow):
 
 def main():
     application = create_application()
-    application.setFont(QFont("Microsoft YaHei UI", 10))
+    if sys.platform == "win32":
+        application.setFont(QFont("Microsoft YaHei UI", 10))
     application.setStyleSheet(DESKTOP_STYLE)
     try:
         store = ResumeStore(DATABASE)

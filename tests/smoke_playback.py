@@ -1,4 +1,5 @@
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -9,9 +10,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
-
 from app import DEFAULT_MPV, ROOT, PlayerWindow
+from atp_config import create_application
 from resume_store import ResumeStore
 
 
@@ -22,18 +22,30 @@ class FixtureHandler(SimpleHTTPRequestHandler):
 
 @contextmanager
 def local_hls(directory):
-    subprocess.run(
-        [
+    if sys.platform == "darwin":
+        from atp_config import find_tool
+
+        ffmpeg = find_tool("ffmpeg")
+        if not ffmpeg:
+            raise RuntimeError("本地 HLS 播放测试需要 FFmpeg。")
+        command = [
+            ffmpeg, "-nostdin", "-v", "error",
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=12:duration=24",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=24",
+            "-c:v", "libx264", "-preset", "ultrafast", "-g", "12", "-c:a", "aac", "-f", "hls",
+            "-hls_time", "4", "-hls_list_size", "0", "-hls_playlist_type", "vod",
+            str(directory / "sample.m3u8"),
+        ]
+    else:
+        command = [
             str(DEFAULT_MPV.with_suffix(".com")), "--no-config", "--really-quiet",
             "--of=hls", "--ofopts=hls_time=4,hls_list_size=0,hls_playlist_type=vod",
             "--ovc=libx264", "--ovcopts=preset=ultrafast,g=12", "--oac=aac",
             f"--o={directory / 'sample.m3u8'}",
             "av://lavfi:testsrc2=size=160x90:rate=12:duration=24[out0];"
             "sine=frequency=440:sample_rate=48000:duration=24[out1]",
-        ],
-        check=True,
-        timeout=45,
-    )
+        ]
+    subprocess.run(command, check=True, timeout=45)
     handler = partial(FixtureHandler, directory=str(directory))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         thread = threading.Thread(target=server.serve_forever)
@@ -45,8 +57,8 @@ def local_hls(directory):
             thread.join()
 
 
-def wait_for(window, predicate, action):
-    deadline = time.monotonic() + 25
+def wait_for(window, predicate, action, *, timeout=25):
+    deadline = time.monotonic() + timeout
     while not predicate():
         if time.monotonic() >= deadline:
             raise RuntimeError(
@@ -113,7 +125,7 @@ def smoke(directory):
 
 
 def main():
-    application = QApplication([])
+    application = create_application()
     application.setQuitOnLastWindowClosed(False)
     data = ROOT / "data"
     data.mkdir(exist_ok=True)

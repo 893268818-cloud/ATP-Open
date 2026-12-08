@@ -5,7 +5,7 @@
   --line: #2a2e38;
   --text: #ecedf0;
   --muted: #9a9fab;
-  --dim: #6b707c;
+  --dim: #858b98;
   --accent: #e8a33d;
   --accent-ink: #1a1203;
   --mark: rgba(232, 163, 61, .28);
@@ -34,8 +34,11 @@ mark { background: var(--mark); color: var(--text); border-radius: 2px; }
 .nav a:hover, .nav a.active, .icon-link.active { color: var(--text); }
 .icon-link { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .icon-link svg { width: 18px; fill: currentColor; }
+#downloads { background: transparent; border: 0; padding: 8px 4px; white-space: nowrap; }
+#downloads[hidden] { display: none; }
+#downloads:hover, #downloads:focus-visible { color: var(--text); }
 
-.search { position: relative; flex: 1; max-width: 620px; margin-left: auto; }
+.search { position: relative; flex: 1; min-width: 0; max-width: 620px; margin-left: auto; }
 .search input {
   width: 100%; height: 38px; padding: 0 40px 0 38px; border-radius: 19px;
   background: var(--bg-3); border: 1px solid var(--line); outline: none;
@@ -48,6 +51,8 @@ mark { background: var(--mark); color: var(--text); border-radius: 2px; }
   border: 1px solid var(--line); border-radius: 4px; color: var(--dim);
 }
 .search:focus-within .hint { display: none; }
+.suggest-correction { border: 0; padding: 2px 4px; border-radius: 4px; background: transparent; color: var(--accent); }
+.suggest-correction:hover { background: var(--bg-3); }
 
 .suggest {
   position: absolute; top: 46px; right: 0; width: min(620px, 76vw);
@@ -192,9 +197,30 @@ main { padding: 0 32px 60px; outline: none; min-height: calc(100vh - 60px); }
   background: linear-gradient(110deg, var(--bg-2) 25%, var(--browse-tint));
 }
 .browse-masthead h1 { font-size: 31px; margin: 0; line-height: 1.2; }
+.browse-modes { display: flex; gap: 8px; }
+.browse-modes .ghost { padding: 6px 12px; }
+.browse-modes [aria-current="page"] { color: var(--accent); background: var(--bg-3); }
 .browse-shelf-links { display: flex; gap: 8px; flex-wrap: wrap; }
+.browse-shelf-links[hidden] { display: none; }
 .browse-shelf-links .ghost, .browse-masthead > .ghost { padding: 6px 12px; }
 .browse-masthead > .ghost { margin-left: auto; }
+.browse-filters {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 12px;
+  margin-bottom: 18px;
+}
+.browse-filters label { display: grid; gap: 5px; min-width: 0; }
+.browse-filters label span { color: var(--muted); font-size: 13px; }
+.browse-filters select {
+  width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: 8px;
+  color: var(--text); background: var(--bg-2); padding: 6px 10px;
+}
+.browse-filters select:enabled:hover { border-color: var(--muted); }
+.browse-filters select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.browse-filters select:disabled { color: var(--muted); }
+.browse-filters .ghost { min-height: 36px; justify-content: center; padding: 6px 12px; }
+.browse-filter-error { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.browse-content .discover-unavailable .ghost { margin-inline-start: 10px; }
+.browse-grid { grid-template-columns: repeat(auto-fill, minmax(min(128px, 100%), 1fr)); }
 .home-library { margin-top: 26px; }
 
 /* ---------- 本地片库 ---------- */
@@ -212,7 +238,12 @@ main { padding: 0 32px 60px; outline: none; min-height: calc(100vh - 60px); }
 .card:hover img { transform: scale(1.04); }
 .card .label { margin-top: 8px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .sub { color: var(--muted); font-size: 12px; }
-.card .corner { position: absolute; top: 8px; right: 8px; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, .65); }
+.corner.rating {
+  position: absolute; top: 8px; right: 8px; display: grid; place-items: center;
+  min-width: 32px; height: 21px; padding-inline: 5px; border-radius: 4px;
+  background: #13171b; font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums;
+  text-box: trim-both cap alphabetic;
+}
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255, 255, 255, .2); }
 .progress i { display: block; height: 100%; background: var(--accent); }
 
@@ -255,11 +286,11 @@ main { padding: 0 32px 60px; outline: none; min-height: calc(100vh - 60px); }
 .online-list { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
 .online-results .online-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
 .online-result {
-  display: grid; height: 100%; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 16px;
+  display: grid; height: 100%; grid-template-columns: 92px minmax(0, 1fr); align-items: start; gap: 16px;
   padding: 14px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 13px;
 }
 .online-result:hover { border-color: var(--accent); background: var(--bg-3); }
-.online-result-copy h3 { margin: 0; font-size: 17px; }
+.online-result-copy h3 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
 .online-result-copy .muted { font-size: 12px; margin-top: 4px; }
 .online-result-copy p { margin: 8px 0 0; color: var(--muted); font-size: 13px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 
@@ -313,7 +344,9 @@ main { padding: 0 32px 60px; outline: none; min-height: calc(100vh - 60px); }
 .online-episodes header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .online-episodes h2 { margin: 0; font-size: 19px; }
 .online-line-picker { display: inline-flex; align-items: center; gap: 7px; margin-left: 8px; color: var(--muted); }
-.online-line-select { max-width: 240px; padding: 6px 12px; color: var(--text); background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px; }
+.online-line-select, .online-download-picker select { max-width: 240px; padding: 6px 12px; color: var(--text); background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px; }
+.online-download-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.online-download-picker select { max-width: 180px; }
 .online-line-status { margin: 0 0 10px; }
 .episode-filter { margin-left: auto; width: 165px; padding: 7px 10px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px; }
 

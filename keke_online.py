@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 from http.cookiejar import CookieJar
 from threading import Lock
 from urllib.error import HTTPError
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import quote, unquote, urlencode, urljoin, urlsplit
 from urllib.request import HTTPCookieProcessor, build_opener
 
 from media_catalog import MediaItem, keyword_terms, normalized
@@ -20,6 +20,11 @@ BASE_URL = f"https://{HOST}/"
 POSTER_BASE = "https://vres.jzxjlj.com/"
 PAGE_LIMIT = 3_000_000
 DETAIL_PATH = re.compile(r"/detail/(\d+)\.html")
+CATALOG_PATH = re.compile(
+    r"/show/(?P<channel>\d+)-(?P<genre>[^-]*)-(?P<region>[^-]*)-[^-]*-(?P<year>[^-]*)-[^-]*-(?P<page>\d*)\.html"
+)
+CATALOG_FILTERS = {"类型": "genre", "地区": "region", "年份": "year"}
+DOUBAN_SCORE = re.compile(r"豆瓣\s*[:：]\s*(\d{1,2}(?:\.\d+)?)\s*分")
 EPISODE_PATH = re.compile(r"/play/(\d+)-(\d+)-(\d+)\.html")
 EPISODE_NUMBER = re.compile(r"第\s*0*(\d+)\s*[集话話]")
 EPISODE_TOTAL = re.compile(r"(?:(?:全|共)\s*(\d+)\s*[集话話期]|(\d+)\s*[集话話期]\s*全)")
@@ -58,6 +63,7 @@ class OnlineTitle:
     release: str = ""
     status: str = ""
     matched: str = ""
+    rating: float | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +88,16 @@ class RecommendationShelf:
     title: str
     category: str
     items: tuple[OnlineTitle, ...]
+
+
+@dataclass(frozen=True)
+class CatalogPage:
+    """对应在线片源的一个影片库结果页。"""
+
+    items: tuple[OnlineTitle, ...]
+    filters: dict[str, tuple[tuple[str, str], ...]]
+    has_previous: bool
+    has_next: bool
 
 
 def _text(parts):
@@ -119,6 +135,11 @@ class PublicPage(HTMLParser):
         self.line_labels = []
         self.line_label = None
         self.reading_line_label = False
+        self.filter_heading = []
+        self.filter_links = []
+        self.filter_option = None
+        self.pagination_links = {}
+        self.has_catalog_grid = False
 
     def _capture(self, fields, name):
         chunks = []
@@ -126,12 +147,23 @@ class PublicPage(HTMLParser):
         self.fields.append((self.div_depth, chunks))
 
     def handle_starttag(self, tag, attributes):
+        if tag == "br":
+            self.handle_data(" ")
+            return
         attrs = dict(attributes)
         classes = (attrs.get("class") or "").split()
         if tag == "input" and attrs.get("name") == "t" and attrs.get("type") == "hidden":
             self.search_token = self.search_token or attrs.get("value", "")
         if tag == "a":
             href = attrs.get("href") or ""
+            if "filter-item" in classes:
+                key = CATALOG_FILTERS.get(_text(self.filter_heading).strip(" :："))
+                if key:
+                    self.filter_option = []
+                    self.filter_links.append((key, href, self.filter_option))
+            for direction in ("prev", "next"):
+                if f"page-item-{direction}" in classes:
+                    self.pagination_links[direction] = href
             if set(classes) & {"search-result-item", "episode-item", "v-item"}:
                 self.anchor = {
                     "href": href, "fields": {}, "text": [], "poster": "",
@@ -149,6 +181,11 @@ class PublicPage(HTMLParser):
             self.reading_line_label = True
         if tag == "div":
             self.div_depth += 1
+            if "filter-row-side" in classes:
+                self.filter_heading = []
+                self.fields.append((self.div_depth, self.filter_heading))
+            if "module-box-inner" in classes:
+                self.has_catalog_grid = True
             if "episode-list" in classes:
                 self.episode_panels.append([])
                 self.episode_panel_depth = self.div_depth
@@ -160,7 +197,7 @@ class PublicPage(HTMLParser):
                     self._capture(self.detail["fields"], css_class)
                 if self.anchor and css_class in {"title", "tags", "desc", "actors", "search-result-item-header"}:
                     self._capture(self.anchor["fields"], css_class)
-                if self.anchor and css_class in {"v-item-title", "v-item-bottom"}:
+                if self.anchor and css_class in {"v-item-title", "v-item-bottom", "v-item-top-left"}:
                     hidden = "hidden" in attrs or re.search(r"display\s*:\s*none\b", attrs.get("style") or "", re.I)
                     if not hidden:
                         self._capture(self.anchor["fields"], css_class)
@@ -189,6 +226,7 @@ class PublicPage(HTMLParser):
         if tag == "span":
             self.reading_line_label = False
         if tag == "a":
+            self.filter_option = None
             self.tag_text = None
             self.line_label = None
             self.reading_line_label = False
@@ -197,6 +235,8 @@ class PublicPage(HTMLParser):
                 self.anchor = None
 
     def handle_data(self, text):
+        if self.filter_option is not None:
+            self.filter_option.append(text)
         if self.anchor:
             self.anchor["text"].append(text)
         if self.tag_text is not None:
@@ -273,6 +313,66 @@ def _field(fields, name):
     return _text(fields.get(name, [[]])[0])
 
 
+def _overview(fields, name):
+    """把来源简介里的转义换行标签还原为文字分隔。"""
+    text = _field(fields, name)
+    return " ".join(re.sub(r"<br\s*/?>", " ", text, flags=re.I).split())
+
+
+def _rating(text: str) -> float | None:
+    match = DOUBAN_SCORE.search(text)
+    score = float(match[1]) if match else 0
+    return score if 0 < score <= 10 else None
+
+
+def _catalog_item(link, category: str) -> OnlineTitle | None:
+    detail = DETAIL_PATH.fullmatch(link["href"])
+    fields = link["fields"]
+    name = _field(fields, "v-item-title")
+    if not detail or not name:
+        return None
+    return OnlineTitle(
+        id=detail[1], name=name, poster=link["poster"], category=RECOMMENDATION_CHANNELS[category][1],
+        status=_field(fields, "v-item-bottom"), rating=_rating(_field(fields, "v-item-top-left")),
+    )
+
+
+def catalog_page(category: str, genre: str, region: str, year: str, page: int) -> CatalogPage:
+    """让在线片源组合筛选整座片库，保留它给出的筛选值和翻页状态。"""
+    return _cached(("catalog", category, genre, region, year, page),
+                   lambda: _catalog_page(category, genre, region, year, page), ttl=300)
+
+
+def _catalog_page(category: str, genre: str, region: str, year: str, number: int) -> CatalogPage:
+    channel = str(RECOMMENDATION_CHANNELS[category][0])
+    # 上游用连字符分隔位置，取值里的连字符也必须转义。
+    genre_code, region_code, year_code = (quote(value, safe="").replace("-", "%2D") for value in (genre, region, year))
+    address = f"{BASE_URL}show/{channel}-{genre_code}-{region_code}--{year_code}-3-{number}.html"
+    page = public_page(address, build_opener())
+    if not page.has_catalog_grid or not page.filter_links:
+        raise OnlineCatalogError("在线片库暂时无法加载，请稍后重试。")
+
+    filters = {key: {} for key in CATALOG_FILTERS.values()}
+    for key, href, label_parts in page.filter_links:
+        path = CATALOG_PATH.fullmatch(href)
+        label = _text(label_parts)
+        if path and path["channel"] == channel and path[key] and label:
+            filters[key][unquote(path[key])] = label
+
+    def has_page(direction: str, expected: int) -> bool:
+        path = CATALOG_PATH.fullmatch(page.pagination_links.get(direction, ""))
+        return bool(path and path["channel"] == channel and int(path["page"] or "1") == expected)
+
+    items = {}
+    for link in page.links:
+        if item := _catalog_item(link, category):
+            items.setdefault(item.id, item)
+    return CatalogPage(
+        tuple(items.values()), {key: tuple(choices.items()) for key, choices in filters.items()},
+        has_page("prev", number - 1), has_page("next", number + 1),
+    )
+
+
 def recommendations(category: str) -> tuple[RecommendationShelf, ...]:
     return _cached(("recommendations", category), lambda: _recommendations(category), ttl=300)
 
@@ -285,18 +385,14 @@ def _recommendations(category: str) -> tuple[RecommendationShelf, ...]:
     for link in page.links:
         section = link["section"]
         shelf_category = HOME_SHELVES.get(section) if is_home else category
-        detail = DETAIL_PATH.fullmatch(link["href"])
-        fields = link["fields"]
-        name = _field(fields, "v-item-title")
-        if not section or not shelf_category or not detail or not name:
+        if not section or not shelf_category:
             continue
-        status = _field(fields, "v-item-bottom")
-        if shelf_category == "shorts" and not status:
+        item = _catalog_item(link, shelf_category)
+        if not item:
+            continue
+        if shelf_category == "shorts" and not item.status:
             continue  # 短剧频道也会刊登只有海报、尚未发布剧集的条目
-        shelves[section].setdefault(detail[1], OnlineTitle(
-            id=detail[1], name=name, poster=link["poster"], category=RECOMMENDATION_CHANNELS[shelf_category][1],
-            status=status,
-        ))
+        shelves[section].setdefault(item.id, item)
     if not shelves:
         raise OnlineCatalogError("在线片源暂时没有提供推荐，请稍后重试。")
     preferred = "排行榜" if category == "shorts" else "热门推荐"
@@ -388,7 +484,7 @@ def _search_page(query: str, token: str, client) -> list[OnlineTitle]:
         if detail and title:
             tags = tuple(part.strip() for part in re.split(r"[/,，]", _field(fields, "tags")) if part.strip())
             items.append(OnlineTitle(
-                detail[1], title, link["poster"], _field(fields, "desc"), tags,
+                detail[1], title, link["poster"], _overview(fields, "desc"), tags,
                 _field(fields, "search-result-item-header"), _field(fields, "actors"),
             ))
     return items
@@ -446,7 +542,7 @@ def _details(show: MediaItem, work_id: str) -> OnlineDetails:
         rows[label.strip()] = value.strip()
     title = OnlineTitle(
         id=work_id, name=page.detail["name"] or show.title, poster=page.detail["poster"],
-        overview=_field(fields, "detail-desc"), tags=tuple(filter(None, map(_text, page.detail_tags))),
+        overview=_overview(fields, "detail-desc"), tags=tuple(filter(None, map(_text, page.detail_tags))),
         cast=rows.get("演员", ""), director=rows.get("导演", ""),
         release=rows.get("首映", ""), status=rows.get("备注", ""),
     )

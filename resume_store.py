@@ -56,14 +56,21 @@ class ResumeStore:
     def save(self, url: str, position: float):
         if not math.isfinite(position) or position < 0:
             return
+        self._write_positions(((url, position),))
+
+    def reset(self, urls: Iterable[str]):
+        """将进度显式写为零，防止读取时回退到历史地址。"""
+        self._write_positions((url, 0) for url in urls)
+
+    def _write_positions(self, positions: Iterable[tuple[str, float]]):
         with closing(self._connect()) as db, db:
-            self._save(db, url, position)
+            self._save_positions(db, positions)
 
     def save_online(self, episode: OnlineResume, position: float, *, finished: bool = False):
         if not math.isfinite(position) or position < 0:
             return
         with closing(self._connect()) as db, db:
-            self._save(db, episode.episode_key, position)
+            self._save_positions(db, ((episode.episode_key, position),))
             db.execute("""
                 INSERT INTO online_history
                     (title_id, name, poster, line_id, episode_key, label, duration, seconds, finished, updated_at)
@@ -89,11 +96,11 @@ class ResumeStore:
                 SELECT line_id, episode_key, finished FROM online_history WHERE title_id=?
             """, (title_id,)).fetchone()
 
-    def _save(self, db, key: str, position: float):
-        db.execute(
+    def _save_positions(self, db, positions: Iterable[tuple[str, float]]):
+        db.executemany(
             "INSERT INTO progress (media_key, seconds) VALUES (?, ?) "
             "ON CONFLICT(media_key) DO UPDATE SET seconds = excluded.seconds",
-            (self._key(key), position),
+            ((self._key(key), position) for key, position in positions),
         )
 
     def _connect(self):

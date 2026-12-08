@@ -1,6 +1,8 @@
-# ATP（Windows 桌面程序）
+# ATP 桌面程序
 
 双击 `ATP.exe` 启动。单文件版已内置 Python、Qt WebEngine 和 mpv。放在原项目目录运行会沿用现有的 `data` 目录，单独复制到其他目录运行时会把数据保存在 `%LOCALAPPDATA%\ATP`。
+
+macOS 使用 `ATP.app`。Mac 构建、播放和下载组件见[项目首页](../README.md#macos)。
 
 程序是一个窗口，分两页：
 
@@ -106,6 +108,7 @@ main.py ── 路由、令牌校验、安全响应头、静态页面
 | GET | `/api/episodes/{id}/stream` | 本地文件走 Range 流式传输，远程地址 307 跳转 |
 | GET | `/api/episodes/{id}/relay.m3u8` | 同源中继入口 |
 | PUT | `/api/episodes/{id}/progress` | `{seconds, duration}`，同步写入桌面端进度库 |
+| DELETE | `/api/titles/{id}/progress` | 清除该影片各集的片库进度和桌面续播进度 |
 | GET/POST/DELETE | `/api/sources`，POST `/api/sources/{id}/scan` | 片源管理与重新扫描 |
 
 完整的交互式文档在 http://127.0.0.1:8765/docs （OpenAPI）。
@@ -119,6 +122,8 @@ main.py ── 路由、令牌校验、安全响应头、静态页面
 ## 片库页与窗口的通信
 
 片库页通过 Qt WebChannel 把 `play` 和 `add-source` 动作发给桌面窗口。窗口调用页面里的 `desktopRefresh()` 和 `desktopSourceMessage()` 刷新片库。mpv 播放进度通过 `PUT /api/episodes/{id}/progress` 写回片库。看完的集会标记为已看完，重看时从头开始。
+
+下载动作见[离线下载前端接口契约](../docs/离线下载/03前端接口契约.md)。
 
 ## 安全说明
 
