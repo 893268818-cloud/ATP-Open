@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application' version '9.1.0'
+}
+
+android {
+    namespace 'app.atp.player.androidtv'
+    compileSdk 36
+    buildToolsVersion '37.0.0'
+
+    defaultConfig {
+        applicationId 'app.atp.player.androidtv'
+        minSdk 24
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+    }
+
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/atpAssets').get().asFile
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+def copyPinyin = tasks.register('copyPinyin', Copy) {
+    from '../../tvOS/App/PinyinCharacters.json'
+    into layout.buildDirectory.dir('generated/atpAssets').get().asFile
+}
+
+tasks.named('preBuild').configure {
+    dependsOn copyPinyin
+}
+
+dependencies {
+    implementation 'org.jsoup:jsoup:1.21.2'
+    implementation 'androidx.media3:media3-exoplayer:1.8.0'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.8.0'
+    implementation 'androidx.media3:media3-ui:1.8.0'
+    testImplementation 'junit:junit:4.13.2'
+}

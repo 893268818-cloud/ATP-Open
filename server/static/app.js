@@ -542,16 +542,20 @@ function movieSpotlight(items) {
     request = new AbortController();
     const { signal } = request;
     const item = items[index];
+    const cover = onlineArt(item, "eager");
+    const poster = $("img", cover)?.cloneNode();
+    poster?.addEventListener("error", () => poster.remove(), { once: true });
     const synopsis = h("p", { class: "spotlight-synopsis", hidden: !item.overview }, item.overview);
     picks.forEach((pick, i) => pick.setAttribute("aria-pressed", String(i === index)));
     stage.replaceChildren(
-      h("div", { class: "spotlight-copy" }, h("p", { class: "spotlight-label" }, "电影推荐"),
+      poster ? h("div", { class: "spotlight-ambient", "aria-hidden": "true" }, poster) : null,
+      h("div", { class: "spotlight-copy" },
         h("h1", {}, item.name), item.status ? h("span", { class: "spotlight-status" }, item.status) : null,
         synopsis,
         h("div", { class: "spotlight-actions" },
           h("a", { class: "primary", href: onlinePath(item, { from: "home" }) }, "查看详情"),
           h("a", { class: "ghost", href: "#/browse/movies" }, "更多电影"))),
-      h("a", { class: "spotlight-cover", href: onlinePath(item, { from: "home" }), "aria-label": `查看${item.name}详情` }, onlineArt(item)));
+      h("a", { class: "spotlight-cover", href: onlinePath(item, { from: "home" }), "aria-label": `查看${item.name}详情` }, cover));
     if (!item.overview) {
       api(`/api/online/titles/${item.id}?${new URLSearchParams({ name: item.name })}`, { signal }).then((title) => {
         if (title.overview && synopsis.isConnected) {
@@ -624,7 +628,8 @@ async function renderBrowse(category, params) {
     name: key, disabled: true, onchange: (event) => { location.hash = libraryLink({ [key]: event.target.value }); },
   }, h("option", {}, state[key] || "全部")));
   const filters = h("section", { class: "browse-filters", "aria-label": "在线片库筛选" },
-    Object.values(browseFilterNames).map((name, index) => h("label", {}, h("span", {}, name), controls[index])),
+    controls.map((control) => h("label", { "data-active": Boolean(state[control.name]) },
+      h("span", {}, browseFilterNames[control.name]), control)),
     h("button", { class: "ghost", disabled: !filtered, onclick: () => { location.hash = `${base}?library=1`; } }, "清空筛选"));
   const localKind = { movies: "movie", series: "series" }[category];
   view.replaceChildren(h("div", { class: `discover-layout browse-page browse-${category}`, "data-browse-category": category },
@@ -843,8 +848,8 @@ function renderOnlineEpisodes(content, title, selectLine) {
   const hero = h("section", { class: "online-detail-card" }, onlineArt(title),
     h("div", { class: "online-detail-copy" },
       h("h1", {}, title.name),
-      h("div", { class: "online-detail-tags" }, [title.status, ...title.tags].filter(Boolean)
-        .map((tag) => h("span", { class: "tag" }, tag))),
+      h("div", { class: "online-detail-tags" }, [...new Set([title.status, ...title.tags].filter(Boolean))]
+        .map((tag) => h("span", {}, tag))),
       title.overview ? h("div", { class: "online-synopsis" }, h("h2", {}, "剧情简介"), h("p", {}, title.overview)) : null,
       h("dl", { class: "online-credits" }, credits.filter(([, value]) => value && value !== "未知").flatMap(([label, value]) =>
         [h("dt", {}, label), h("dd", {}, value)])),

@@ -8,6 +8,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 import shiboken6
+from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
 import desktop
 from atp_config import create_application
@@ -297,6 +298,54 @@ def smoke_discovery(window):
     print("Switched homepage movie picks, opened an anime recommendation, and returned to its category.")
 
 
+def smoke_mac_auto_line(window, address):
+    """较快的线路先起播，持续缓冲后从同一位置换到备用线路。"""
+    window.show_library()
+    title = OnlineTitle("125", "Automatic Line Sample")
+    lines = tuple(
+        OnlineLine(name, name, (MediaItem(
+            title.name, "第1集", f"{BASE_URL}play/{title.id}-{index}-1.html",
+            name, "online-episode", f"online:{title.id}:episode:1",
+        ),))
+        for index, name in enumerate(("slow", "fast", "other", "fourth"), 1)
+    )
+    delays = {"slow": 180, "fast": 30, "other": 400, "fourth": 600}
+    attempts = []
+
+    def resolve(resolver, item):
+        attempts.append(item.source)
+        QTimer.singleShot(delays[item.source], resolver, lambda: resolver.ready.emit(item, address + "?" + item.source))
+
+    window.online_details = OnlineDetails(title, lines)
+    window.auto_line_button.setChecked(True)
+    assert window.buffer_switch_timer.interval() == 10_000
+    with patch.object(OnlinePlayback, "open", resolve):
+        window.play_online_episode(lines[0], 0)
+        wait_for(window, lambda: window.url == address + "?fast" and window.playable and window.position > 1,
+                 "Play the fastest validated line without waiting for slower lines")
+        assert attempts == ["slow", "fast", "other"], attempts
+        assert not window.online_probes
+        window.pause_button.click()
+        wait_for(window, lambda: window.paused, "Pause before simulating buffering")
+        window._property_changed("paused-for-cache", True)
+        assert not window.buffer_switch_timer.isActive()
+        window._property_changed("paused-for-cache", False)
+        window.pause_button.click()
+        wait_for(window, lambda: not window.paused, "Resume before triggering buffering")
+        checkpoint = window.checkpoint
+        assert checkpoint is not None and checkpoint > 0
+        window.buffer_switch_timer.setInterval(100)
+        try:
+            window._property_changed("paused-for-cache", True)
+            wait_for(window, lambda: window.url == address + "?slow" and window.playable
+                     and window.position >= checkpoint, "Switch during buffering and resume at the checkpoint")
+            assert attempts[3:] == ["slow", "other", "fourth"], attempts
+        finally:
+            window.buffer_switch_timer.setInterval(10_000)
+            window.show_library()
+    print("Mac automatic lines: fastest startup, no switch while paused, and same-episode recovery verified.")
+
+
 def main():
     application = create_application()
     application.setQuitOnLastWindowClosed(False)
@@ -315,6 +364,7 @@ def main():
                         smoke(window, server, directory, address)
                         smoke_online(window, address)
                         if sys.platform == "darwin":
+                            smoke_mac_auto_line(window, address)
                             window.show_library()
                             smoke_downloads(window, directory, address)
                 except RuntimeError:

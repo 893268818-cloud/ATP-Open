@@ -15,28 +15,36 @@ from atp_config import find_tool
 
 
 DOWNLOAD_STYLE = """
-QDialog#downloads { background: #12161d; }
-QDialog#downloads QLabel, QDialog#downloads QLineEdit { color: #e8ecf2; }
-QDialog#downloads QLabel#downloadMessage { color: #a6b4c3; }
-QDialog#downloads QLineEdit#downloadLocation { background: #171d25; color: #b9c4d3; }
-QDialog#downloads QLineEdit { placeholder-text-color: #a6b4c3; }
+QDialog#downloads { background: #121318; }
+QDialog#downloads QLabel, QDialog#downloads QLineEdit { color: #ecedf0; }
+QDialog#downloads QLabel#downloadMessage { color: #d5c6b4; }
+QDialog#downloads QLabel#downloadSection { font-size: 15px; font-weight: 700; }
+QDialog#downloads QLineEdit, QDialog#downloads QPushButton {
+    background: #1f2129; border: 1px solid #333540; border-radius: 7px;
+}
+QDialog#downloads QLineEdit#downloadLocation { background: #181a21; color: #b8bac5; }
+QDialog#downloads QLineEdit { placeholder-text-color: #aeb1be; }
+QDialog#downloads QLineEdit:focus, QDialog#downloads QPushButton:focus { border-color: #f2b35b; }
+QDialog#downloads QPushButton:enabled:hover { background: #292b36; }
+QDialog#downloads QPushButton:disabled { background: #181a21; color: #7f8290; }
 QDialog#downloads QPushButton#startDownload {
-    background: #91e1cc; border-color: #91e1cc; color: #10261f; font-weight: 700;
+    background: #f2b35b; border-color: #f2b35b; color: #211306; font-weight: 700;
 }
-QDialog#downloads QPushButton#startDownload:hover { background: #b5efde; }
-QDialog#downloads QPushButton#startDownload:focus { border: 2px solid #e4fff8; }
-QStackedWidget#downloadTasks { background: #171d25; border: 1px solid #354151; border-radius: 8px; }
-QDialog#downloads QLabel#downloadEmpty { color: #a6b4c3; }
-QDialog#downloads QScrollArea { background: #171d25; border: 0; }
-QWidget#downloadRows { background: #171d25; }
-QWidget#downloadHeader { background: #1d242e; border-bottom: 1px solid #354151; }
-QDialog#downloads QWidget#downloadHeader QLabel { color: #a6b4c3; }
+QDialog#downloads QPushButton#startDownload:enabled:hover { background: #ffc679; }
+QDialog#downloads QPushButton#startDownload:focus { border-color: #fff2df; }
+QDialog#downloads QPushButton#startDownload:disabled { background: #181a21; border-color: #333540; color: #9a9da9; }
+QStackedWidget#downloadTasks { background: #181a21; border: 1px solid #333540; border-radius: 8px; }
+QDialog#downloads QLabel#downloadEmpty { color: #aeb1be; }
+QDialog#downloads QScrollArea { background: #181a21; border: 0; }
+QWidget#downloadRows { background: #181a21; }
+QWidget#downloadHeader { background: #1f2129; border-bottom: 1px solid #333540; }
+QDialog#downloads QWidget#downloadHeader QLabel { color: #b8bac5; }
 QDialog#downloads QPushButton#downloadTask {
-    background: #171d25; border: 1px solid transparent; border-radius: 0; padding: 0;
+    background: #181a21; border: 1px solid transparent; border-bottom-color: #292b34; border-radius: 0; padding: 0;
 }
-QDialog#downloads QPushButton#downloadTask:hover { background: #1d242e; }
-QDialog#downloads QPushButton#downloadTask:checked { background: #263c3b; }
-QDialog#downloads QPushButton#downloadTask:focus { border-color: #91e1cc; }
+QDialog#downloads QPushButton#downloadTask:hover { background: #22242d; }
+QDialog#downloads QPushButton#downloadTask:checked { background: #34291f; }
+QDialog#downloads QPushButton#downloadTask:focus { border-color: #f2b35b; }
 """
 
 
@@ -263,7 +271,7 @@ class DownloadsDialog(QDialog):
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setWordWrap(True)
         self.message.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.message.setFixedHeight(38)
+        self.message.setFixedHeight(32)
         self.task_items = QButtonGroup(self)
         self.task_items.buttonToggled.connect(self.update_actions)
         body = QWidget()
@@ -309,7 +317,13 @@ class DownloadsDialog(QDialog):
         layout.setContentsMargins(22, 20, 22, 18)
         layout.setSpacing(8)
         layout.addLayout(form)
-        layout.addWidget(self.message)
+        task_heading = QHBoxLayout()
+        task_heading.setSpacing(16)
+        task_label = QLabel("下载任务")
+        task_label.setObjectName("downloadSection")
+        task_heading.addWidget(task_label)
+        task_heading.addWidget(self.message, 1)
+        layout.addLayout(task_heading)
         layout.addWidget(self.tasks, 1)
         layout.addSpacing(6)
         layout.addLayout(footer)

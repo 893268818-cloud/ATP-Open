@@ -8,3 +8,5 @@
 /mpv-x86_64-20261204-git-97f1d50712.7z
 __pycache__/
 *.py[cod]
+.DS_Store
+xcuserdata/

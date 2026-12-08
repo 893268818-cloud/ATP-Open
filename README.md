@@ -4,6 +4,25 @@ ATP 是桌面视频播放器，支持搜索、分类、选集、续播和线路�
 
 在线电影和电视剧分类页支持按国家/地区、类型、年份组合筛选。海报显示片源提供的豆瓣评分。综艺等频道按片源提供的选项显示筛选条件。
 
+## Apple TV
+
+[Apple TV 工程](tvOS/ATP-TV.xcodeproj)使用 SwiftUI 和 AVKit，最低支持 tvOS 17。Apple TV 直接访问在线片源，使用遥控器搜索、筛选、切换线路和选集。默认自动检测同一集的线路，播放失败或持续缓冲时尝试换线。也可以在详情页手动固定播放线路。
+
+在 Xcode 打开工程并选择 ATP-TV 方案，可以在 Apple TV 模拟器中运行。安装到实体 Apple TV 时，先在 Xcode 的 Device Hub 配对设备，然后为 ATPTV 目标选择自己的签名团队，选择电视并运行。只支持片源提供的可直接播放地址，遇到不兼容的线路可返回选集并更换线路。操作和验证记录见 [Apple TV 项目文档](docs/AppleTV版/01技术设计方案.md)。
+
+## 安卓电视
+
+[安卓电视工程](androidTV)适用于 Android TV 和 Google TV，最低系统版本为 Android TV 7.0。用方向键搜索、筛选、选集、切换播放线路或从播放记录续播。应用直接读取在线片源。
+
+用 JDK 17、Android SDK 36 和 Build Tools 37.0.0 构建。连接已授权的电视后，可用 ADB 安装调试包。
+
+```sh
+./androidTV/gradlew -p androidTV :app:assembleDebug
+adb install -r androidTV/app/build/outputs/apk/debug/app-debug.apk
+```
+
+用法和验证记录见 [安卓电视项目文档](docs/安卓电视版/01技术设计方案.md)。
+
 ## macOS
 
 在 [最新发布](https://github.com/893268818-cloud/ATP-Open/releases/latest) 下载对应的安装镜像。应用需要 macOS 14 或更新版本。
@@ -22,6 +41,8 @@ brew install mpv aria2 ffmpeg
 发布镜像内的 App 使用临时签名，未提交 Apple 公证，首次打开时可能受到 macOS 的应用验证限制。
 
 点顶栏的「下载」可粘贴链接，或在在线详情和播放页打开当前剧集的下载。HTTP/HTTPS 文件直链和磁力链接由 aria2 下载，HLS 分段视频由 FFmpeg 保存为 MKV。默认保存到 `~/Downloads/ATP`，下载前可修改位置。可以关闭下载窗口继续使用 ATP，退出应用会结束进行中的下载。
+
+在线播放默认开启「自动选线」，每批同时检查最多三条同集线路，先播放最早通过网页检查并拿到媒体地址的线路。播放失败或连续缓冲 10 秒后，自动尝试另一条线路并恢复同集进度。关闭自动选线后，可在「线路」菜单固定手选的线路。
 
 用与目标 Mac 处理器架构一致的 Python 3.12 从源码重建。构建后用 `file dist/ATP.app/Contents/MacOS/ATP` 确认架构。
 

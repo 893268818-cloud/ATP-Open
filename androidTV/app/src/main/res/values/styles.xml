@@ -1,0 +1,9 @@
+<resources>
+    <style name="ATPTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#101216</item>
+        <item name="android:colorAccent">#FFBA54</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

@@ -15,6 +15,7 @@ import socket
 import sqlite3
 import sys
 import threading
+import time
 import urllib.request
 from urllib.error import HTTPError, URLError
 
@@ -53,6 +54,9 @@ from resume_store import ResumeStore  # noqa: E402
 log = logging.getLogger("hls.desktop")
 NEXT_EPISODE_DELAY = 3000
 AUTO_LINE_LIMIT = 3
+MAC_AUTO_LINE = sys.platform == "darwin"
+AUTO_PROBE_LIMIT = 3
+BUFFER_SWITCH_DELAY = 10_000
 PREVIOUS_KEY = QKeySequence("Ctrl+Left")
 NEXT_KEY = QKeySequence("Ctrl+Right")
 
@@ -182,6 +186,15 @@ class DesktopWindow(PlayerWindow):
         self.online_paused = False
         self.online_tried_lines: set[str] = set()
         self.online_auto_switches = 0
+        self.online_probes: dict[OnlinePlayback, tuple[OnlineLine, int]] = {}
+        self.online_probe_started = 0.0
+        self.online_probe_failure: tuple[str, bool] | None = None
+        self.buffer_switch_timer = QTimer(self)
+        self.buffer_switch_timer.setSingleShot(True)
+        self.buffer_switch_timer.setInterval(BUFFER_SWITCH_DELAY)
+        self.buffer_switch_timer.timeout.connect(self._buffer_switch_due)
+        self.progress.sliderPressed.connect(self._update_buffer_switch_timer)
+        self.progress.sliderReleased.connect(self._update_buffer_switch_timer)
         self.settings = QSettings(str(DATA / "player.ini"), QSettings.Format.IniFormat)
         self.next_timer = QTimer(self)
         self.next_timer.setSingleShot(True)
@@ -250,7 +263,10 @@ class DesktopWindow(PlayerWindow):
         self.auto_line_button.setCheckable(True)
         self.auto_line_button.setChecked(self.settings.value("online/auto_line", True, type=bool))
         self.auto_line_button.setText(self._auto_line_text(self.auto_line_button.isChecked()))
-        self.auto_line_button.setToolTip(f"播放失败时，最多自动尝试 {AUTO_LINE_LIMIT} 条有本集的备用线路")
+        self.auto_line_button.setToolTip(
+            "起播时并行检测同集线路，播放失败或连续缓冲 10 秒时尝试换线。关闭后可固定手选的线路。"
+            if MAC_AUTO_LINE else f"播放失败时，最多自动尝试 {AUTO_LINE_LIMIT} 条有本集的备用线路"
+        )
         self.auto_line_button.toggled.connect(self._set_auto_line)
         self.auto_line_button.hide()
         row.addWidget(self.auto_line_button)
@@ -386,6 +402,8 @@ class DesktopWindow(PlayerWindow):
     def play_episode(self, episode_id: int):
         info = self.server.api("GET", f"/api/episodes/{episode_id}")
         self.next_timer.stop()
+        self._cancel_online_probes()
+        self.buffer_switch_timer.stop()
         self._save_position()  # 先给上一集记账，再切换 self.episode
         self.episode = info
         self.online_details = None
@@ -395,8 +413,13 @@ class DesktopWindow(PlayerWindow):
         self._play(info["address"], label, info["address"])
         self.setWindowTitle(f"{label} · {APP_NAME}")
 
-    def play_online_episode(self, line: OnlineLine, index: int, *, same_episode: bool = False, message: str = ""):
+    def play_online_episode(self, line: OnlineLine, index: int, *, same_episode: bool = False,
+                            probe_backups: bool = False, message: str = ""):
         self.next_timer.stop()
+        self._cancel_online_probes()
+        self.buffer_switch_timer.stop()
+        if self.online_player is not None and self.online_player.item is not None:
+            self.online_player.reset()
         if same_episode:
             self._remember_online_position()
         else:
@@ -408,7 +431,6 @@ class DesktopWindow(PlayerWindow):
         self.episode = None
         self.online_line = line
         self.online_index = index
-        self.online_tried_lines.add(line.id)
         self.player.stop()
         self._reset_timeline()
         self.loading = True
@@ -416,9 +438,59 @@ class DesktopWindow(PlayerWindow):
         self._show_player(item.label, index > 0, index + 1 < len(line.episodes))
         self.placeholder.setText("正在加载在线剧集…")
         self.screen.setCurrentWidget(self.placeholder)
+        if MAC_AUTO_LINE and self.auto_line_button.isChecked() and (not same_episode or probe_backups):
+            alternatives = [choice for choice in self._backup_episodes() if choice[0].id not in self.online_tried_lines]
+            if alternatives:
+                self._probe_online_lines([(line, index), *alternatives[:AUTO_PROBE_LIMIT - 1]])
+                return
+        self.online_tried_lines.add(line.id)
         self.open_library_item(item)
         if message and self.loading and self.online_line is line and self.online_index == index:
             self.status.setText(message)
+
+    def _probe_online_lines(self, choices: list[tuple[OnlineLine, int]]):
+        """同时检查几条同集线路，只把最先取得播放地址的线路交给 mpv。"""
+        self.status.setText("正在检测播放线路…")
+        self.online_probe_started = time.monotonic()
+        self.online_probe_failure = None
+        for line, index in choices:
+            resolver = OnlinePlayback(self)
+            self.online_probes[resolver] = (line, index)
+            resolver.ready.connect(lambda item, address, probe=resolver: self._probe_ready(probe, item, address))
+            resolver.failed.connect(lambda error, can_switch, probe=resolver: self._probe_failed(probe, error, can_switch))
+        for resolver, (line, index) in list(self.online_probes.items()):
+            if resolver in self.online_probes:
+                resolver.open(line.episodes[index])
+
+    def _cancel_online_probes(self):
+        """换集、手动换线或退出时取消未完成探测。"""
+        probes, self.online_probes = self.online_probes, {}
+        for resolver in probes:
+            resolver.close()
+            resolver.deleteLater()
+
+    def _probe_ready(self, resolver: OnlinePlayback, item: MediaItem, address: str):
+        choice = self.online_probes.get(resolver)
+        if choice is None:
+            return
+        self._cancel_online_probes()
+        self.online_line, self.online_index = choice
+        self.online_tried_lines.add(self.online_line.id)
+        log.info("自动选线 %s，通过探测耗时 %.2f 秒", self.online_line.name, time.monotonic() - self.online_probe_started)
+        self._show_player(item.label, self.online_index > 0, self.online_index + 1 < len(self.online_line.episodes))
+        self._online_ready(item, address)
+
+    def _probe_failed(self, resolver: OnlinePlayback, message: str, can_switch: bool):
+        choice = self.online_probes.pop(resolver, None)
+        if choice is None:
+            return
+        resolver.close()
+        resolver.deleteLater()
+        self.online_tried_lines.add(choice[0].id)
+        if self.online_probe_failure is None or can_switch and not self.online_probe_failure[1]:
+            self.online_probe_failure = (message, can_switch)
+        if not self.online_probes:
+            self._online_failed(*self.online_probe_failure)
 
     def _online_ready(self, item: MediaItem, address: str):
         if not self.online_line or self.online_line.episodes[self.online_index] != item:
@@ -435,6 +507,41 @@ class DesktopWindow(PlayerWindow):
         super()._loaded()
         if self.online_line and self.online_paused:
             self.player.set_paused(True)
+        self._update_buffer_switch_timer()
+
+    def _property_changed(self, name, value):
+        was_locating = self.seek_target is not None
+        super()._property_changed(name, value)
+        if name in {"paused-for-cache", "pause", "seeking"} or (was_locating and self.seek_target is None):
+            self._update_buffer_switch_timer()
+
+    def _seek_failed(self, message):
+        super()._seek_failed(message)
+        self._update_buffer_switch_timer()
+
+    def _should_switch_after_buffering(self) -> bool:
+        return (
+            MAC_AUTO_LINE and self.online_line is not None
+            and self.auto_line_button.isChecked() and self.online_auto_switches < AUTO_LINE_LIMIT
+            and self.playable and self.buffering and not self.paused and not self.seeking
+            and self.seek_target is None and not self.progress.isSliderDown()
+        )
+
+    def _update_buffer_switch_timer(self):
+        if self._should_switch_after_buffering() and any(
+            line.id not in self.online_tried_lines for line, _ in self._backup_episodes()
+        ):
+            if not self.buffer_switch_timer.isActive():
+                self.buffer_switch_timer.start()
+        else:
+            self.buffer_switch_timer.stop()
+
+    def _buffer_switch_due(self):
+        if self._should_switch_after_buffering() and any(
+            line.id not in self.online_tried_lines for line, _ in self._backup_episodes()
+        ):
+            log.info("线路 %s 连续缓冲，正在尝试备用线路", self.online_line.name)
+            self._failed("视频持续缓冲。", can_switch=True)
 
     def _remember_online_position(self):
         if self.checkpoint is not None:
@@ -465,6 +572,7 @@ class DesktopWindow(PlayerWindow):
         return choices
 
     def _failed(self, message: str, can_switch: bool = False):
+        self.buffer_switch_timer.stop()
         if self.online_line:
             self._remember_online_position()
             choices = self._backup_episodes()
@@ -474,6 +582,7 @@ class DesktopWindow(PlayerWindow):
                     line, index = next_choice
                     self.online_auto_switches += 1
                     self.play_online_episode(line, index, same_episode=True,
+                                             probe_backups=True,
                                              message=f"{self.online_line.name}播放失败，正在尝试 {line.name}…")
                     return
             if can_switch and choices:
@@ -482,11 +591,15 @@ class DesktopWindow(PlayerWindow):
 
     @staticmethod
     def _auto_line_text(enabled: bool) -> str:
-        return "自动换线 · 开" if enabled else "自动换线 · 关"
+        label = "自动选线" if MAC_AUTO_LINE else "自动换线"
+        return f"{label} · {'开' if enabled else '关'}"
 
     def _set_auto_line(self, enabled: bool):
         self.settings.setValue("online/auto_line", enabled)
         self.auto_line_button.setText(self._auto_line_text(enabled))
+        if not enabled and self.online_probes:
+            self.play_online_episode(self.online_line, self.online_index, same_episode=True)
+        self._update_buffer_switch_timer()
 
     def _fill_line_menu(self):
         self.line_menu.clear()
@@ -561,6 +674,7 @@ class DesktopWindow(PlayerWindow):
             log.warning("progress report failed: %s", exc)
 
     def _ended(self):
+        self.buffer_switch_timer.stop()
         if not self.playable:
             return
         duration = self.duration
@@ -574,6 +688,8 @@ class DesktopWindow(PlayerWindow):
 
     def show_library(self):
         self.next_timer.stop()
+        self._cancel_online_probes()
+        self.buffer_switch_timer.stop()
         self._save_position()
         if self.online_player is not None and self.online_player.item is not None:
             self.online_player.reset()
@@ -616,6 +732,8 @@ class DesktopWindow(PlayerWindow):
 
     def closeEvent(self, event):
         self.next_timer.stop()
+        self._cancel_online_probes()
+        self.buffer_switch_timer.stop()
         if self.download_resolver is not None:
             self.download_resolver.close()
         if self.downloads is not None:
