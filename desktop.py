@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 from app import DATABASE, STYLE, PlayerWindow  # noqa: E402
 from keke_online import OnlineDetails, OnlineLine  # noqa: E402
 from media_catalog import MediaItem, normalized  # noqa: E402
-from resume_store import ResumeStore  # noqa: E402
+from resume_store import OnlineResume, ResumeStore  # noqa: E402
 
 log = logging.getLogger("hls.desktop")
 NEXT_EPISODE_DELAY = 3000
@@ -298,8 +298,7 @@ class DesktopWindow(PlayerWindow):
                 index = int(params["index"])
                 if line is None or not 0 <= index < len(line.episodes):
                     raise ApiError("这条线路上没有找到所选剧集。")
-                self.online_details = details
-                self.play_online_episode(line, index)
+                self.play_online_episode(line, index, details=details)
             elif action == "add-source":
                 self._add_source(params.get("kind", "folder"))
         except (KeyError, TypeError, ValueError):
@@ -336,7 +335,8 @@ class DesktopWindow(PlayerWindow):
         self._play(info["address"], label, info["address"])
         self.setWindowTitle(f"{label} · {APP_NAME}")
 
-    def play_online_episode(self, line: OnlineLine, index: int, *, same_episode: bool = False, message: str = ""):
+    def play_online_episode(self, line: OnlineLine, index: int, *, details: OnlineDetails | None = None,
+                            same_episode: bool = False, message: str = ""):
         self.next_timer.stop()
         if same_episode:
             self._remember_online_position()
@@ -347,6 +347,8 @@ class DesktopWindow(PlayerWindow):
             self.online_auto_switches = 0
         self._save_position()
         self.episode = None
+        if details is not None:
+            self.online_details = details
         self.online_line = line
         self.online_index = index
         self.online_tried_lines.add(line.id)
@@ -493,6 +495,17 @@ class DesktopWindow(PlayerWindow):
         if self.episode and checkpoint is not None and checkpoint != before and self.saved_checkpoint == checkpoint:
             self._report(checkpoint, self.duration or None)
 
+    def _write_position(self, seconds: float, *, finished: bool = False):
+        if not self.online_details or not self.online_line:
+            super()._write_position(seconds)
+            return
+        title = self.online_details.title
+        item = self.online_line.episodes[self.online_index]
+        self.store.save_online(OnlineResume(
+            title.id, title.name, title.poster, self.online_line.id,
+            item.progress_key or item.address, item.episode or item.label, self.duration,
+        ), seconds, finished=finished)
+
     def _report(self, seconds: float, duration: float | None):
         try:
             self.server.api("PUT", f"/api/episodes/{self.episode['id']}/progress",
@@ -504,6 +517,13 @@ class DesktopWindow(PlayerWindow):
         if not self.playable:
             return
         duration = self.duration
+        if self.online_line and self.online_details:
+            self.checkpoint = 0
+            try:
+                self._write_position(0, finished=True)
+            except sqlite3.Error as exc:
+                log.warning("online completion could not be saved: %s", exc)
+            self.saved_checkpoint = 0
         super()._ended()
         if self.episode and duration:
             self._report(duration, duration)  # 标记看完，片库里会显示「已看完」并推荐下一集

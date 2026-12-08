@@ -2,6 +2,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -10,7 +11,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 import desktop
-from keke_online import BASE_URL, OnlineDetails, OnlineLine, OnlineTitle, RecommendationShelf
+from keke_online import BASE_URL, OnlineCatalogError, OnlineDetails, OnlineLine, OnlineTitle, RecommendationShelf
 from media_catalog import MediaItem
 from online_playback import OnlinePlayback
 from resume_store import ResumeStore
@@ -128,6 +129,29 @@ def smoke_search_filters(window):
     print("Combined category counts, three numbered pages, and detail navigation verified.")
 
 
+def smoke_local_search_without_online(window):
+    window.show_library()
+    requested, release = Event(), Event()
+
+    def unavailable(_query):
+        requested.set()
+        release.wait(timeout=15)
+        raise OnlineCatalogError("测试在线片源超时")
+
+    with patch("server.main.search_titles", side_effect=unavailable):
+        window.page.runJavaScript("location.hash = '#/search?q=Bridge'")
+        try:
+            wait_for(window, lambda: requested.is_set() and evaluate(window, """
+                !!document.querySelector('.online-search-pending') && !!document.querySelector('#view .grid .card')
+            """), "Local results appear while the online provider is waiting")
+        finally:
+            release.set()
+        wait_for(window, lambda: evaluate(window, """
+            !!document.querySelector('.online-results button') && !!document.querySelector('#view .grid .card')
+        """), "Local results stay usable after online search fails")
+    print("Verified local search during an online request and after its failure.")
+
+
 def smoke_online(window, address):
     window.show_library()
     title = "Bridge Archive"
@@ -220,6 +244,13 @@ def smoke_online(window, address):
         window.show_library()
         wait_for(window, lambda: evaluate(window, "document.querySelector('.online-line-select')?.value === 'backup'"),
                  "Returning from playback retains the selected line")
+        window.page.runJavaScript("location.hash = '#/'")
+        click(window, '.home-watching a[href^="#/online/124?"]')
+        wait_for(window, lambda: window.url == address + "?episode=1&line=Backup" and window.playable
+                 and window.position > 0.25, "Continue the exact online episode from the homepage")
+        window.show_library()
+        wait_for(window, lambda: evaluate(window, "document.querySelector('.online-line-select')?.value === 'backup'"),
+                 "Returning from homepage playback retains the selected line")
         fail_every_line = True
         window.auto_line_button.setChecked(True)
         first_attempt = len(attempted)
@@ -269,6 +300,7 @@ def main():
                     with patch("server.main.recommendations", return_value=()):
                         smoke_search_filters(window)
                         smoke(window, server, directory, address)
+                        smoke_local_search_without_online(window)
                         smoke_online(window, address)
                 except RuntimeError:
                     results = []

@@ -33,5 +33,6 @@ def create_application() -> QApplication:
     application = QApplication(sys.argv)
     application.setApplicationName(APP_NAME)
     application.setApplicationDisplayName(APP_NAME)
+    application.setApplicationVersion((ROOT / "VERSION").read_text(encoding="ascii").strip())
     application.setWindowIcon(QIcon(str(ICON)))
     return application

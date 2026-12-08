@@ -11,8 +11,9 @@ os.environ["HLS_DATA_DIR"] = str(Path(TEMP.name) / "data")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from keke_online import OnlineCatalogError, OnlineTitle  # noqa: E402
-from resume_store import ResumeStore  # noqa: E402
+from keke_online import OnlineCatalogError, OnlineDetails, OnlineLine, OnlineTitle, RecommendationShelf  # noqa: E402
+from media_catalog import MediaItem  # noqa: E402
+from resume_store import OnlineResume, ResumeStore  # noqa: E402
 from server.main import app  # noqa: E402
 from server.providers import episode_numbers, split_year  # noqa: E402
 from server.search import split_episode_hint  # noqa: E402
@@ -150,6 +151,36 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(data["online_error"], "Fixture offline")
         self.assertEqual(data["total"], 1)
         self.assertEqual(data["items"][0]["name"], "谷雨")
+
+    def test_recommendations_remain_available_after_provider_failure(self):
+        path = "/api/online/recommendations/anime"
+        shelf = RecommendationShelf("推荐", "anime", (OnlineTitle("42", "测试动画"),))
+        with patch("server.main.recommendations", return_value=(shelf,)):
+            live = self.client.get(path).json()
+        self.assertEqual(self.client.get(path, params={"cached": True}).json(), live)
+        with patch("server.main.recommendations", side_effect=OnlineCatalogError("片源离线")):
+            self.assertEqual(self.client.get(path, params={"with_status": True}).json(),
+                             {"shelves": live, "error": "片源离线"})
+
+    def test_online_home_resume_recovers_episode_and_uses_next_after_completion(self):
+        title = OnlineTitle("900", "在线复看测试")
+        episodes = tuple(MediaItem(title.name, f"第{i}集", f"https://example.com/{i}", "", "online-episode",
+                                   f"online:900:episode:{i}") for i in (1, 2))
+        details = OnlineDetails(title, (OnlineLine("partial", "Partial", episodes[1:]),
+                                        OnlineLine("backup", "Backup", episodes)))
+        store = app.state.services.desktop_progress
+        history = OnlineResume(title.id, title.name, "", "missing", episodes[0].progress_key, "第1集", 60)
+        store.save_online(history, 12)
+        card = self.client.get("/api/home").json()["online_continue"][0]
+        self.assertEqual((card["title_id"], card["seconds"]), ("900", 12))
+        options = {"name": title.name, "resume": True, "playback": True}
+        with patch("server.main.online_details", return_value=details):
+            result = self.client.get("/api/online/titles/900", params=options).json()
+            self.assertEqual((result["line_id"], result["resume_index"], result["positions"][0]), ("backup", 0, 12))
+            store.save_online(history, 0, finished=True)
+            result = self.client.get("/api/online/titles/900", params=options).json()
+            self.assertEqual((result["line_id"], result["resume_index"]), ("backup", 1))
+            self.assertTrue(self.client.get("/api/home").json()["online_continue"][0]["finished"])
 
     # ---------- 播放 ----------
 

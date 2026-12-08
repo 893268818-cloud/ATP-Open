@@ -9,11 +9,15 @@ from PyInstaller.utils.win32.versioninfo import (
 root = Path(SPECPATH)
 static = root / "server" / "static"
 mpv = root / "runtime" / "mpv"
+version_file = root / "VERSION"
+version_parts = tuple(int(part) for part in version_file.read_text(encoding="ascii").strip().split(".")) + (0,)
+windows_version = ".".join(map(str, version_parts))
 
 a = Analysis(
     [str(root / "desktop.py")],
     pathex=[str(root)],
     datas=[
+        (str(version_file), "."),
         (str(static), "server/static"),
         (str(mpv / "mpv.exe"), "runtime/mpv"),
         (str(mpv / "d3dcompiler_43.dll"), "runtime/mpv"),
@@ -23,15 +27,15 @@ a = Analysis(
 pyz = PYZ(a.pure)
 
 version = VSVersionInfo(
-    ffi=FixedFileInfo(filevers=(1, 0, 0, 0), prodvers=(1, 0, 0, 0)),
+    ffi=FixedFileInfo(filevers=version_parts, prodvers=version_parts),
     kids=[
         StringFileInfo([StringTable("040904B0", [
             StringStruct("FileDescription", "ATP"),
-            StringStruct("FileVersion", "1.0.0"),
+            StringStruct("FileVersion", windows_version),
             StringStruct("InternalName", "ATP"),
             StringStruct("OriginalFilename", "ATP.exe"),
             StringStruct("ProductName", "ATP"),
-            StringStruct("ProductVersion", "1.0.0"),
+            StringStruct("ProductVersion", windows_version),
         ])]),
         VarFileInfo([VarStruct("Translation", [0x0409, 1200])]),
     ],

@@ -409,10 +409,13 @@ class PlayerWindow(QMainWindow):
         if self.checkpoint is None or self.checkpoint == self.saved_checkpoint:
             return
         try:
-            self.store.save(self.resume_key, self.checkpoint)
+            self._write_position(self.checkpoint)
             self.saved_checkpoint = self.checkpoint
         except sqlite3.Error:
             self.status.setText("续播进度暂时无法保存。")
+
+    def _write_position(self, seconds: float):
+        self.store.save(self.resume_key, seconds)
 
     def _ended(self):
         if not self.playable:

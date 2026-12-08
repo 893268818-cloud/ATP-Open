@@ -9,6 +9,7 @@
 import hashlib
 import hmac
 import html
+import json
 import logging
 import math
 import os
@@ -36,6 +37,7 @@ from .relay import Relay
 from .search import SearchEngine, SearchKind
 
 ROOT = Path(__file__).resolve().parent.parent
+VERSION = (ROOT / "VERSION").read_text(encoding="ascii").strip()
 STATIC = Path(__file__).resolve().parent / "static"
 LEGACY_DEMO = Path(__file__).resolve().parent / "demo" / "demo.m3u"
 DATA = Path(os.environ.get("HLS_DATA_DIR", ROOT / "data"))
@@ -88,7 +90,7 @@ async def lifespan(app: FastAPI):
     await services.relay.close()
 
 
-app = FastAPI(title="ATP", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="ATP", version=VERSION, lifespan=lifespan)
 
 
 def svc(request: Request) -> Services:
@@ -121,17 +123,38 @@ async def guard(request: Request, call_next):
 def health(request: Request):
     with svc(request).db.connect() as db:
         titles = db.execute("SELECT COUNT(*) FROM title").fetchone()[0]
-    return {"ok": True, "titles": titles, "auth": bool(TOKEN), "scanning": len(svc(request).indexer.running)}
+    return {"ok": True, "titles": titles, "auth": bool(TOKEN), "scanning": len(svc(request).indexer.running),
+            "version": app.version}
 
 
 # ---------- 搜索 ----------
 
 @app.get("/api/online/recommendations/{category}")
-def online_recommendations(category: Literal["home", "movies", "series", "anime", "variety", "shorts"]):
+def online_recommendations(request: Request, category: Literal["home", "movies", "series", "anime", "variety", "shorts"],
+                           cached: bool = False, with_status: bool = False):
+    database = svc(request).db
+
+    def last_shelves():
+        with database.connect() as db:
+            row = db.execute("SELECT shelves FROM recommendation_cache WHERE category=?", (category,)).fetchone()
+        return json.loads(row["shelves"]) if row else []
+
+    if cached:
+        return last_shelves()
     try:
-        return [asdict(shelf) for shelf in recommendations(category)]
+        shelves = [asdict(shelf) for shelf in recommendations(category)]
     except OnlineCatalogError as exc:
+        shelves = last_shelves()
+        if shelves:
+            return {"shelves": shelves, "error": str(exc)} if with_status else shelves
         raise HTTPException(502, str(exc)) from exc
+    if shelves:
+        with database.write_lock, database.connect() as db:
+            db.execute("""
+                INSERT INTO recommendation_cache (category, shelves) VALUES (?, ?)
+                ON CONFLICT(category) DO UPDATE SET shelves=excluded.shelves
+            """, (category, json.dumps(shelves, ensure_ascii=False)))
+    return {"shelves": shelves, "error": ""} if with_status else shelves
 
 
 @app.get("/api/online/search")
@@ -145,7 +168,7 @@ def online_search(q: str = Query(min_length=1, max_length=80), limit: int = Quer
 
 @app.get("/api/online/titles/{work_id}")
 def online_title(request: Request, work_id: int, name: str = Query(min_length=1, max_length=240),
-                 line: str = Query("", max_length=64), playback: bool = False):
+                 line: str = Query("", max_length=64), playback: bool = False, resume: bool = False):
     show = MediaItem(name, "", f"{BASE_URL}detail/{work_id}.html", "", "online-title")
     try:
         details = online_details(show)
@@ -154,12 +177,26 @@ def online_title(request: Request, work_id: int, name: str = Query(min_length=1,
     services = svc(request)
     default = details.lines[0] if details.lines else None
     selected = next((available for available in details.lines if available.id == line), default)
+    resume_index = None
+    entry = services.desktop_progress.online_entry(str(work_id)) if resume else None
+    if entry:
+        preferred = next((available for available in details.lines if available.id == entry["line_id"]), selected)
+        selected = preferred
+        for available in sorted(details.lines, key=lambda available: available is not preferred):
+            matches = [index for index, item in enumerate(available.episodes)
+                       if (item.progress_key or item.address) == entry["episode_key"]]
+            if len(matches) == 1:
+                next_index = matches[0] + bool(entry["finished"])
+                if next_index < len(available.episodes):
+                    selected, resume_index = available, next_index
+                    break
     episodes = selected.episodes if selected else ()
     return {
         **asdict(details.title),
         "source_url": show.address,
         "playback_ref": services.remember_playback_title(details) if playback and selected else "",
         "line_id": selected.id if selected else "",
+        "resume_index": resume_index,
         "lines": [{"id": item.id, "name": item.name, "episode_count": len(item.episodes)} for item in details.lines],
         "episodes": [asdict(item) for item in episodes],
         "positions": services.desktop_progress.positions((item.progress_key or item.address, *item.previous_addresses)
@@ -184,6 +221,7 @@ def search(
     page: int = Query(1, ge=1, le=1000),
     size: int = Query(24, ge=1, le=100),
     include_online: bool = False,
+    preview: bool = False,
 ):
     offset = (page - 1) * size
     online_page = []
@@ -201,7 +239,8 @@ def search(
             online_error = str(exc)
 
     result = svc(request).search.search(q, kind=kind, genre=genre, year=year, sort=sort,
-                                        offset=max(0, offset - online_total), limit=size - len(online_page))
+                                        offset=max(0, offset - online_total), limit=size - len(online_page),
+                                        log_query=not preview)
     result.update(page=page, size=size)
     if include_online:
         online_counts.update(result["facets"]["kind"])
@@ -251,6 +290,7 @@ def home(request: Request):
             "title_id": r["title_id"], "name": r["name"], "episode_id": r["episode_id"],
             "label": r["label"], "seconds": r["seconds"], "duration": r["duration"], "finished": bool(done),
             "poster": f"/api/titles/{r['title_id']}/poster",
+            "updated_at": r["updated_at"],
         })
     everything = engine.search("", sort="added", limit=200, log_query=False)
     genres = [g["value"] for g in everything["facets"]["genre"] if g["count"] >= 2][:6]  # 太稀疏的题材不单独成行
@@ -262,6 +302,7 @@ def home(request: Request):
     return {
         "featured": featured,
         "continue": continuing[:12],
+        "online_continue": services.desktop_progress.recent_online(),
         "recent": everything["items"][:18],
         "genres": rows_by_genre,
         "total": everything["total"],

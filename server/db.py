@@ -84,6 +84,12 @@ MIGRATIONS = [
         VALUES (new.id, new.name, new.original_name, new.pinyin, new.initials, new.overview, new.genres);
     END;
     """,
+    """
+    CREATE TABLE recommendation_cache (
+        category TEXT PRIMARY KEY,
+        shelves  TEXT NOT NULL
+    );
+    """,
 ]
 
 

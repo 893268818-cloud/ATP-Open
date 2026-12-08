@@ -102,6 +102,7 @@ function hideHover() {
 }
 
 async function showHover(el, item) {
+  if (!el.isConnected) return;
   hideHover();
   hover.owner = el;
   const video = h("video", { muted: true, playsInline: true, loop: true });
@@ -185,11 +186,12 @@ const recent = {
 
 const browseCategories = { movies: "电影", series: "电视剧", anime: "动漫", variety: "综艺·纪录", shorts: "短剧" };
 
-function onlinePath(item, { q, from, back } = {}) {
+function onlinePath(item, { q, from, back, resume } = {}) {
   const params = new URLSearchParams({ name: item.name });
   if (q) params.set("q", q);
   if (from) params.set("from", from);
   if (back) params.set("back", back);
+  if (resume) params.set("resume", "true");
   return `#/online/${item.id}?${params}`;
 }
 
@@ -461,26 +463,22 @@ const search = {
 /* ============ 页面 ============ */
 
 async function renderHome() {
+  const watching = h("div", { class: "home-watching" });
   const featured = h("div", { class: "discover-home" });
   const library = h("div", { class: "home-library" });
-  view.replaceChildren(h("div", { class: "discover-layout" }, featured, library));
-  await Promise.all([loadRecommendations(featured, "home", homeRecommendations), renderHomeLibrary(library)]);
+  view.replaceChildren(h("div", { class: "discover-layout" }, watching, featured, library));
+  await Promise.all([loadRecommendations(featured, "home", homeRecommendations), renderHomeLibrary(library, watching)]);
 }
 
-async function renderHomeLibrary(container) {
+async function renderHomeLibrary(container, watching) {
   const data = await api("/api/home").catch(() => null);
   if (!container.isConnected) return;
   const blocks = [];
-  if (data?.continue.length) {
-    blocks.push(h("section", { class: "row" }, h("h2", {}, "继续观看"),
-      h("div", { class: "rail cw" }, data.continue.map((c) =>
-        h("a", { class: "card", href: `#/title/${c.title_id}`, onclick: (e) => { e.preventDefault(); openPlayer(c.episode_id); } },
-          h("div", { class: "poster" },
-            h("img", { src: c.poster, alt: "", loading: "lazy", style: "object-position:center 30%" }),
-            c.duration ? h("div", { class: "progress" }, h("i", { style: `width:${Math.min(100, (c.seconds / c.duration) * 100)}%` })) : null),
-          h("div", { class: "label" }, c.name),
-          h("div", { class: "sub" }, c.finished ? `${c.label || ""} 已看完` : `${c.label ? c.label + " · " : ""}看到 ${clock(c.seconds)}`))))));
-  }
+  const recentPlayback = [...(data?.continue || []), ...(data?.online_continue || [])]
+    .sort((a, b) => b.updated_at - a.updated_at).slice(0, 12);
+  if (recentPlayback.length) watching.replaceChildren(
+    h("section", { class: "row" }, h("h2", {}, "继续观看"),
+      h("div", { class: "rail cw" }, recentPlayback.map(continueCard))));
   if (data?.recent.length) blocks.push(rail("本地片库 · 最近添加", data.recent, "#/search?sort=added"));
   for (const g of data?.genres || []) blocks.push(rail(g.genre, g.items, `#/search?genre=${encodeURIComponent(g.genre)}`));
   const terms = recent.list();
@@ -491,16 +489,53 @@ async function renderHomeLibrary(container) {
   container.replaceChildren(...blocks);
 }
 
+function continueCard(item) {
+  const online = item.episode_id == null;
+  return h("a", {
+    class: "card", href: online ? onlinePath({ id: item.title_id, name: item.name }, { from: "home", resume: true })
+      : `#/title/${item.title_id}`,
+    onclick: online ? null : (event) => { event.preventDefault(); openPlayer(item.episode_id); },
+  },
+  h("div", { class: "poster" },
+    item.poster ? h("img", { src: item.poster, alt: "", loading: "lazy" }) : null,
+    item.duration && !item.finished ? h("div", { class: "progress" },
+      h("i", { style: `width:${Math.min(100, item.seconds / item.duration * 100)}%` })) : null),
+  h("div", { class: "label" }, item.name),
+  h("div", { class: "sub" }, [item.label, item.finished ? "已看完" : `看到 ${clock(item.seconds)}`].filter(Boolean).join(" · ")));
+}
+
 async function loadRecommendations(container, category, render) {
+  const path = `/api/online/recommendations/${category}`;
+  let finished = false;
   container.replaceChildren(h("div", { class: "discover-loading skeleton", role: "status" }, "正在加载推荐…"));
+  const retry = () => loadRecommendations(container, category, render);
+  const notice = (message, canRetry) => h("p", { class: "muted", role: "status" }, message,
+    canRetry ? h("button", { class: "ghost", onclick: retry }, "重试") : null);
+  const cached = api(`${path}?cached=true`).catch(() => []);
+  cached.then((shelves) => {
+    if (!finished && container.isConnected && shelves.length) {
+      container.replaceChildren(notice("正在更新上次加载的推荐", false), ...render(shelves));
+    }
+  });
   try {
-    const shelves = await api(`/api/online/recommendations/${category}`);
-    if (container.isConnected) container.replaceChildren(...render(shelves));
+    const { shelves, error } = await api(`${path}?with_status=true`);
+    if (!container.isConnected) return;
+    const blocks = render(shelves);
+    if (error) blocks.unshift(notice(`${error} 已显示上次加载的推荐。`, true));
+    container.replaceChildren(...blocks);
   } catch (error) {
+    const shelves = await cached;
+    if (!container.isConnected) return;
+    if (shelves.length) {
+      container.replaceChildren(notice(`${error.message} 已显示上次加载的推荐。`, true), ...render(shelves));
+      return;
+    }
     container.replaceChildren(h("div", { class: "discover-unavailable", role: "status" },
       h("p", {}, error.message || "推荐暂时无法加载。"),
-      h("button", { class: "ghost", onclick: () => loadRecommendations(container, category, render) }, "重试"),
+      h("button", { class: "ghost", onclick: retry }, "重试"),
       h("button", { class: "ghost", onclick: () => search.input.focus() }, "搜索片名")));
+  } finally {
+    finished = true;
   }
 }
 
@@ -620,48 +655,74 @@ async function renderSearch(params) {
   const head = h("div", { class: "results-head" }, h("h1", {}, title));
   content.append(head, h("p", { class: "muted", role: "status" }, "正在搜索…"));
   const query = new URLSearchParams(Object.entries({
-    ...state, page, size: SEARCH_PAGE_SIZE, include_online: "true",
+    ...state, page, size: SEARCH_PAGE_SIZE,
   }).filter(([, v]) => v));
-  const data = await api(`/api/search?${query}`);
-  if (!content.isConnected) return;
-  const lastPage = Math.max(1, Math.ceil(data.total / SEARCH_PAGE_SIZE));
-  if (page > lastPage) {
-    location.replace(link({ page: lastPage }));
+  const includesOnline = Boolean(q.trim() && !state.genre && !state.year);
+  const path = `/api/search?${query}`;
+  if (!includesOnline) {
+    draw(await api(path));
     return;
   }
 
-  head.append(h("span", { class: "muted" }, `${data.online_error ? "本地" : "共"} ${data.total} 部`),
-    h("select", { "aria-label": "本地结果排序", onchange: (e) => (location.hash = link({ sort: e.target.value })) },
-      [["relevance", "按相关度"], ["added", "最近添加"], ["year", "按年份"], ["rating", "按评分"], ["name", "按名称"]]
-        .map(([v, t]) => h("option", { value: v, selected: (state.sort || "relevance") === v }, t))));
-  const facet = (label, key, options, total) => h("div", { class: "filter" }, h("span", {}, label),
-    [["", "全部", total], ...options].map(([value, text, count]) => {
-      const selected = state[key] === String(value);
-      return h("a", { href: link({ [key]: value }), class: selected ? "on" : "",
-        "aria-current": selected ? "true" : null }, text, count != null ? h("small", {}, count) : null);
+  let onlineDone = false;
+  const local = api(`${path}&preview=true`).then((data) => {
+    if (!onlineDone) draw(data, true);
+    return data;
+  }).catch(() => null);
+  try {
+    const data = await api(`${path}&include_online=true`);
+    onlineDone = true;
+    draw(data);
+  } catch (error) {
+    onlineDone = true;
+    const data = await local;
+    if (!data) throw error;
+    draw({ ...data, online_error: error.message || "在线搜索暂时无法使用。" });
+  }
+
+  function draw(data, pending = false) {
+    if (!content.isConnected) return;
+    if (hover.owner && content.contains(hover.owner)) hideHover();
+    const lastPage = Math.max(1, Math.ceil(data.total / SEARCH_PAGE_SIZE));
+    if (!pending && page > lastPage) {
+      location.replace(link({ page: lastPage }));
+      return;
+    }
+
+    head.replaceChildren(h("h1", {}, title), h("span", { class: "muted" }, `${pending || data.online_error ? "本地" : "共"} ${data.total} 部`),
+      h("select", { "aria-label": "本地结果排序", onchange: (e) => (location.hash = link({ sort: e.target.value })) },
+        [["relevance", "按相关度"], ["added", "最近添加"], ["year", "按年份"], ["rating", "按评分"], ["name", "按名称"]]
+          .map(([v, t]) => h("option", { value: v, selected: (state.sort || "relevance") === v }, t))));
+    const facet = (label, key, options, total) => h("div", { class: "filter" }, h("span", {}, label),
+      [["", "全部", total], ...options].map(([value, text, count]) => {
+        const selected = state[key] === String(value);
+        return h("a", { href: link({ [key]: value }), class: selected ? "on" : "",
+          "aria-current": selected ? "true" : null }, text, count != null ? h("small", {}, count) : null);
+      }));
+    const { kind, genre, year } = data.facets;
+    const typeCounts = pending || data.online_error ? null : kind;
+    const typeTotal = typeCounts ? Object.values(typeCounts).reduce((sum, count) => sum + count, 0) : null;
+    const filters = h("div", { class: "filters" },
+      facet("类型", "kind", Object.entries(SEARCH_KINDS)
+        .filter(([value]) => value !== "other" || kind.other || state.kind === value)
+        .map(([value, text]) => [value, text, typeCounts ? typeCounts[value] || 0 : null]), typeTotal),
+      genre.length ? facet("本地题材", "genre", genre.map((g) => [g.value, g.value, g.count])) : null,
+      year.length ? facet("本地年份", "year", year.slice(0, 15).map((y) => [y.value, y.value, y.count])) : null);
+    const grid = h("div", { class: "grid" }, data.items.map((item) => {
+      const card = posterCard(item);
+      if (item.jump) card.addEventListener("click", (e) => { e.preventDefault(); openPlayer(item.jump.episode_id); });
+      return card;
     }));
-  const { kind, genre, year } = data.facets;
-  const typeCounts = data.online_error ? null : kind;
-  const typeTotal = typeCounts ? Object.values(typeCounts).reduce((sum, count) => sum + count, 0) : null;
-  const filters = h("div", { class: "filters" },
-    facet("类型", "kind", Object.entries(SEARCH_KINDS)
-      .filter(([value]) => value !== "other" || kind.other || state.kind === value)
-      .map(([value, text]) => [value, text, typeCounts ? typeCounts[value] || 0 : null]), typeTotal),
-    genre.length ? facet("本地题材", "genre", genre.map((g) => [g.value, g.value, g.count])) : null,
-    year.length ? facet("本地年份", "year", year.slice(0, 15).map((y) => [y.value, y.value, y.count])) : null);
-  const grid = h("div", { class: "grid" }, data.items.map((item) => {
-    const card = posterCard(item);
-    if (item.jump) card.addEventListener("click", (e) => { e.preventDefault(); openPlayer(item.jump.episode_id); });
-    return card;
-  }));
-  const suggestion = !data.total && data.suggestion ? h("p", { class: "didyoumean" }, "你要找的是 ",
-    h("a", { href: link({ q: data.suggestion }) }, data.suggestion), " 吗？") : null;
-  content.replaceChildren(head, filters,
-    data.online_items.length || data.online_error ? onlineSearchResults(data, q, link({ page })) : null,
-    suggestion,
-    data.items.length ? grid : null,
-    !data.total && !data.online_error ? h("div", { class: "empty" }, "没有符合条件的影片") : null,
-    lastPage > 1 ? searchPagination(page, lastPage, link) : null);
+    const suggestion = !data.total && data.suggestion ? h("p", { class: "didyoumean" }, "你要找的是 ",
+      h("a", { href: link({ q: data.suggestion }) }, data.suggestion), " 吗？") : null;
+    content.replaceChildren(head, filters,
+      pending ? h("p", { class: "muted online-search-pending", role: "status" }, "正在搜索在线片源…") :
+        data.online_items?.length || data.online_error ? onlineSearchResults(data, q, link({ page })) : null,
+      suggestion,
+      data.items.length ? grid : null,
+      !pending && !data.total && !data.online_error ? h("div", { class: "empty" }, "没有符合条件的影片") : null,
+      !pending && lastPage > 1 ? searchPagination(page, lastPage, link) : null);
+  }
 }
 
 function onlineSearchResults(data, q, back) {
@@ -705,21 +766,26 @@ async function renderOnlineTitle(id, params) {
   view.replaceChildren(h("article", { class: "online-title" },
     h("a", { class: "online-back", href: back[1] }, `← ${back[0]}`), content));
   document.title = `${name} · ATP`;
-  async function selectLine(line = "") {
+  async function selectLine(line = "", resume = false) {
     const query = new URLSearchParams({ name, playback: "true" });
     if (line) query.set("line", line);
+    if (resume) query.set("resume", "true");
     const title = await api(`/api/online/titles/${id}?${query}`);
     if (!content.isConnected) return;
-    if (line) {
+    if (line || resume) {
+      params.delete("resume");
       if (title.line_id) params.set("line", title.line_id);
       else params.delete("line");
       history.replaceState(null, "", `#/online/${id}?${params}`);
     }
     document.title = `${title.name} · ATP`;
     renderOnlineEpisodes(content, title, selectLine);
+    if (resume && title.resume_index != null) {
+      desktop.send("play-online", { ref: title.playback_ref, line: title.line_id, index: title.resume_index });
+    }
   }
   try {
-    await selectLine(params.get("line") || "");
+    await selectLine(params.get("line") || "", params.get("resume") === "true");
   } catch (error) {
     if (content.isConnected) content.replaceChildren(error.message, " ", h("button", { class: "ghost", onclick: route }, "重试"));
   }
@@ -857,6 +923,12 @@ async function renderTitle(id) {
 async function renderSources() {
   const list = h("div");
   const msg = h("div", { class: "form-msg" });
+  const version = h("span", { class: "muted" }, "ATP");
+  const update = h("a", { class: "ghost",
+    href: "https://github.com/893268818-cloud/ATP-Open/releases/latest", rel: "noopener noreferrer" }, "查看更新");
+  api("/api/health").then((status) => {
+    if (status.version) version.textContent = `ATP ${status.version}`;
+  }).catch(() => {});
   let poll = 0;
 
   async function refresh() {
@@ -890,7 +962,7 @@ async function renderSources() {
   view.replaceChildren(h("section", { class: "sources" },
     h("h1", {}, "片源管理"),
     h("p", { class: "muted" }, "片源只在本机索引，后端不会修改或删除任何视频文件。"),
-    form, msg, list,
+    form, msg, list, h("div", { class: "add-source" }, version, update),
     h("div", { class: "help" },
       h("strong", {}, "目录约定（与 Jellyfin / Kodi 一致）"),
       h("p", {}, "剧集：", h("code", {}, "谷雨\\Season 1\\谷雨 S01E03.mkv"), " 或 ", h("code", {}, "谷雨\\第3集.mp4")),
