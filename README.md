@@ -4,6 +4,14 @@ ATP 是桌面视频播放器，支持搜索、分类、选集、续播和线路�
 
 在线电影和电视剧分类页支持按国家/地区、类型、年份组合筛选。海报显示片源提供的豆瓣评分。综艺等频道按片源提供的选项显示筛选条件。
 
+## Windows、Android 和 iPadOS 1.3.0
+
+- Windows 安装器会联网下载依赖，并在本机生成 `ATP.exe`。[下载 Windows 安装器](https://github.com/893268818-cloud/ATP-Open/releases/download/v1.3.0-windows-mobile/ATP-1.3.0-Setup.exe)
+- Android 提供手机和平板使用的测试 APK。[下载 Android APK](https://github.com/893268818-cloud/ATP-Open/releases/download/v1.3.0-windows-mobile/ATP-1.3.0-Android.apk)
+- iPadOS 提供 Xcode 工程和构建说明。安装到实体 iPad 需要 Apple 签名。[iPadOS 工程和构建说明](https://github.com/893268818-cloud/ATP-Open/blob/windows-mobile-1.3.0/mobile/README.md#ipados)
+
+[发布说明和完整源码](https://github.com/893268818-cloud/ATP-Open/releases/tag/v1.3.0-windows-mobile)
+
 ## Apple TV
 
 [Apple TV 工程](tvOS/ATP-TV.xcodeproj)使用 SwiftUI 和 AVKit，最低支持 tvOS 17。Apple TV 直接访问在线片源，使用遥控器搜索、筛选、切换线路和选集。默认自动检测同一集的线路，播放失败或持续缓冲时尝试换线。也可以在详情页手动固定播放线路。
