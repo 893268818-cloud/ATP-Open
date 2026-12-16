@@ -1,3 +1,4 @@
+import argparse
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files
@@ -5,6 +6,10 @@ from PyInstaller.utils.win32.versioninfo import (
     FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
 )
 
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--installed", action="store_true", help="Build the Windows installer payload.")
+options = parser.parse_args()
 
 root = Path(SPECPATH)
 static = root / "server" / "static"
@@ -45,14 +50,16 @@ version = VSVersionInfo(
     ],
 )
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.datas,
-    name="ATP",
-    console=False,
-    icon=str(static / "atp.ico"),
-    version=version,
-    upx=False,
-)
+exe_options = {
+    "name": "ATP",
+    "console": False,
+    "icon": str(static / "atp.ico"),
+    "version": version,
+    "upx": False,
+}
+
+if options.installed:
+    exe = EXE(pyz, a.scripts, exclude_binaries=True, **exe_options)
+    bundle = COLLECT(exe, a.binaries, a.datas, name="ATP", upx=False)
+else:
+    exe = EXE(pyz, a.scripts, a.binaries, a.datas, **exe_options)

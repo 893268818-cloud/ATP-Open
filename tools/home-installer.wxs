@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Id="app.atp.player.windows" Name="ATP" Manufacturer="ATP"
+           Version="$(ATPVersion)" Scope="perUser" Language="2052">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" IgnoreLanguage="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="已安装更新版本的 ATP。" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
+    <Icon Id="AtpIcon" SourceFile="server/static/atp.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AtpIcon" />
+    <Property Id="ATP_DESKTOP_SHORTCUT" Value="1" />
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+    <Property Id="ATP_PREVIOUS_INSTALLFOLDER">
+      <RegistrySearch Id="FindAtpInstallFolder" Root="HKCU" Key="Software\ATP\Msi"
+                      Name="InstallFolder" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="INSTALLFOLDER" Value="[ATP_PREVIOUS_INSTALLFOLDER]" After="AppSearch"
+                 Condition="ATP_PREVIOUS_INSTALLFOLDER AND (Installed OR NOT INSTALLFOLDER)" />
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+    <UI>
+      <!-- NewDialog uses the event with the highest order, so setup can skip the license page. -->
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg"
+               Order="10" Condition="NOT Installed" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="10" />
+    </UI>
+
+    <StandardDirectory Id="PerUserProgramFilesFolder">
+      <Directory Id="INSTALLFOLDER" Name="ATP">
+        <Component Id="AtpProgram" Guid="849B683D-B090-4521-BC11-A012E0055388">
+          <File Id="AtpExe" Source="!(bindpath.Payload)\ATP.exe" />
+          <File Id="AtpLicense" Source="LICENSE" Name="LICENSE.txt" />
+          <RegistryValue Root="HKCU" Key="Software\ATP\Msi"
+                         Name="InstallFolder" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
+          <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AtpStartMenuFolder" Name="ATP">
+        <Component Id="StartMenuShortcut">
+          <Shortcut Id="OpenAtpFromStartMenu" Name="ATP" Target="[#AtpExe]" WorkingDirectory="INSTALLFOLDER" />
+          <RemoveFolder Id="RemoveStartMenuFolder" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\ATP\Msi"
+                         Name="StartMenuShortcut" Value="1" Type="integer" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Condition="ATP_DESKTOP_SHORTCUT = &quot;1&quot;">
+        <Shortcut Id="OpenAtpFromDesktop" Name="ATP 播放器" Target="[#AtpExe]" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\ATP\Msi"
+                       Name="DesktopShortcut" Value="1" Type="integer" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Atp" Title="ATP">
+      <ComponentRef Id="AtpProgram" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+      <Files Directory="INSTALLFOLDER" Subdirectory="_internal" Include="!(bindpath.Runtime)\**" />
+    </Feature>
+  </Package>
+</Wix>

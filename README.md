@@ -63,6 +63,20 @@ Windows x64 的 Python 3.13 构建使用带校验值的 [wheel 下载清单](req
 
 在 Git 工作副本中运行 `tools/build-public-installer.ps1`，可以从当前提交生成公开安装器。
 
+### Windows 离线 MSI
+
+在已准备好运行依赖的源码目录中，使用 WiX Toolset 6.0.2 和对应版本的 `WixToolset.UI.wixext` 构建。MSI 安装时一次性解包，并允许选择安装目录。
+
+```powershell
+.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --distpath build\msi-payload ATP.spec -- --installed
+wix extension add WixToolset.UI.wixext/6.0.2
+$payload = (Resolve-Path build\msi-payload\ATP).Path
+$version = (Get-Content VERSION -Raw).Trim()
+wix build tools\home-installer.wxs -arch x64 -culture zh-CN -ext WixToolset.UI.wixext `
+    -d "ATPVersion=$version" -bindpath . -bindpath "Payload=$payload" `
+    -bindpath "Runtime=$payload\_internal" -pdbtype none -o "dist\ATP-$version-Windows-x64-Offline.msi"
+```
+
 ## 许可证
 
 ATP 自有源码使用 [MIT 许可证](LICENSE)。仓库中的 [hls.js 1.6.2](https://github.com/video-dev/hls.js/tree/v1.6.2) 及其原作者声明遵循 [Apache 2.0](server/static/vendor/APACHE-2.0.txt)，见[随附声明](server/static/vendor/hls.LICENSE.txt)。

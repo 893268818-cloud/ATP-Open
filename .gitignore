@@ -4,6 +4,7 @@
 /build/
 /dist/
 /ATP.exe
+/_internal/
 /HLS-Player-Handoff-*.zip
 /mpv-x86_64-20261204-git-97f1d50712.7z
 __pycache__/

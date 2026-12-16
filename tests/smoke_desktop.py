@@ -16,7 +16,7 @@ from keke_online import BASE_URL, CatalogPage, OnlineCatalogError, OnlineDetails
 from media_catalog import MediaItem
 from online_playback import OnlinePlayback
 from resume_store import ResumeStore
-from tests.smoke_playback import local_hls, wait_for
+from tests.smoke_playback import check_mpv_properties, local_hls, wait_for
 
 
 def evaluate(window, script):
@@ -36,11 +36,26 @@ def click(window, selector):
     wait_for(window, click_when_ready, f"Library button {selector}")
 
 
-def smoke(window, server, directory, address):
+def smoke_file_startup(window, directory):
     videos = directory / "videos"
     videos.mkdir()
     local_video = videos / "本地样片.ts"
     shutil.copyfile(next(directory.glob("sample*.ts")), local_video)
+    window.play_local_file(str(local_video))
+    wait_for(window, lambda: window.url == str(local_video.resolve()) and window.playable and window.position > 0.25,
+             "Local video opened directly, before indexing")
+    assert window.episode is None and window.stack.currentWidget() is window.player_page
+    assert window.server is None and window.view is None
+    actions = window.speed_button.menu().actions()
+    next(action for action in actions if action.data() == 0.75).trigger()
+    check_mpv_properties(window, speed=0.75)
+    next(action for action in actions if action.data() == 1.0).trigger()
+    check_mpv_properties(window, speed=1.0)
+    print("Opened a local file and switched its playback speed before creating the library.")
+    return local_video
+
+
+def smoke(window, server, directory, address, local_video):
     playlist = directory / "catalog.m3u"
     playlist.write_text(
         f"#EXTM3U\n#EXTINF:-1,Bridge Sample S01E01\n{address}\n"
@@ -51,7 +66,7 @@ def smoke(window, server, directory, address):
     hls_search = "/api/search?q=Bridge"
 
     click(window, '[data-nav="sources"]')
-    with patch.object(desktop.QFileDialog, "getExistingDirectory", return_value=str(videos)):
+    with patch.object(desktop.QFileDialog, "getExistingDirectory", return_value=str(local_video.parent)):
         click(window, ".add-source .primary")
         wait_for(window, lambda: server.api("GET", local_search)["total"], "Folder indexed")
     with patch.object(desktop.QFileDialog, "getOpenFileName", return_value=(str(playlist), "")):
@@ -350,6 +365,7 @@ def smoke_discovery(window):
     with patch("server.main.recommendations", side_effect=feeds.__getitem__), \
          patch("server.main.catalog_page", return_value=CatalogPage((), {}, False, False)), \
          patch("server.main.online_details", return_value=OnlineDetails(anime, ())):
+        window.show_library()
         wait_for(window, lambda: window.page.url().scheme() == "http", "Library startup", timeout=45)
         click(window, ".spotlight-pick:nth-child(2)")
         assert evaluate(window, "document.querySelector('.spotlight-copy h1').textContent") == "Movie 2"
@@ -372,16 +388,15 @@ def main():
         directory = Path(scratch)
         with patch.object(desktop, "DATA", directory), patch.dict(os.environ, {"HLS_DATA_DIR": scratch}):
             with local_hls(directory) as address:
-                server = desktop.EmbeddedServer()
-                server.start()
-                window = desktop.DesktopWindow(ResumeStore(directory / "progress.sqlite3"), server)
+                window = desktop.DesktopWindow(ResumeStore(directory / "progress.sqlite3"))
                 window.show()
                 try:
+                    local_video = smoke_file_startup(window, directory)
                     smoke_discovery(window)
                     with patch("server.main.recommendations", return_value=()):
                         smoke_search_filters(window)
                         smoke_catalog(window)
-                        smoke(window, server, directory, address)
+                        smoke(window, window.server, directory, address, local_video)
                         smoke_local_search_without_online(window)
                         smoke_online(window, address)
                         if find_tool("aria2c") and find_tool("ffmpeg"):
@@ -389,16 +404,19 @@ def main():
                             smoke_downloads(window, directory, address)
                 except RuntimeError:
                     results = []
-                    window.page.runJavaScript(
-                        "JSON.stringify([location.href, document.querySelector('#view')?.innerText])", results.append,
-                    )
-                    wait_for(window, lambda: results, "Library page error details")
-                    print(f"Library page at failure: {results[0]!r}")
+                    if window.view is not None:
+                        window.page.runJavaScript(
+                            "JSON.stringify([location.href, document.querySelector('#view')?.innerText])", results.append,
+                        )
+                        wait_for(window, lambda: results, "Library page error details")
+                        print(f"Library page at failure: {results[0]!r}")
                     raise
                 finally:
+                    server = window.server
                     window.close()
                     shiboken6.delete(window)
-                    server.stop()
+                    if server is not None:
+                        server.stop()
                     QTest.qWait(100)
 
 

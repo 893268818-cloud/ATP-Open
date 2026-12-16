@@ -4,10 +4,10 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt, QTimer, Signal
+from PySide6.QtGui import QActionGroup, QFont
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu,
     QMessageBox, QPushButton, QSlider, QStackedWidget, QStyle,
     QStyleOptionSlider, QVBoxLayout, QWidget,
 )
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from atp_config import APP_NAME, DATA, ROOT, create_application
 from library_panel import LibraryPanel
 from media_catalog import MediaCatalog, MediaItem
-from mpv_player import MpvPlayer
+from mpv_player import DEFAULT_VOLUME, MpvPlayer
 from resume_store import ResumeStore
 
 
@@ -26,6 +26,7 @@ DEFAULT_MPV = (
 )
 DATABASE = DATA / "progress.sqlite3"
 SLIDER_STEPS = 10_000
+PLAYBACK_SPEEDS = (0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
 
 STYLE = """
 QMainWindow, QWidget#main { background: #12161d; color: #e8ecf2; }
@@ -126,8 +127,13 @@ class PlayerWindow(QMainWindow):
     def __init__(self, store: ResumeStore, executable: Path = DEFAULT_MPV):
         super().__init__()
         self.store = store
+        self.settings = QSettings(str(store.database.parent / "player.ini"), QSettings.Format.IniFormat, self)
         self.catalog = MediaCatalog(store.database)
         self.player = MpvPlayer(executable, self)
+        self.player.set_volume(self.settings.value("audio/volume", DEFAULT_VOLUME, type=int))
+        self.player.set_muted(self.settings.value("audio/muted", False, type=bool))
+        speed = self.settings.value("playback/speed", 1.0, type=float)
+        self.player.set_speed(speed if speed in PLAYBACK_SPEEDS else 1.0)
         self.url = ""
         self.resume_key = ""
         self.online_player = None
@@ -236,6 +242,36 @@ class PlayerWindow(QMainWindow):
         self.clock.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.clock.setMinimumWidth(126)
         progress_row.addWidget(self.clock)
+        self.speed_button = QPushButton(f"倍速 {self.player.speed:g}×")
+        self.speed_button.setToolTip("调整播放倍速")
+        speed_menu = QMenu(self.speed_button)
+        speed_group = QActionGroup(speed_menu)
+        for speed in PLAYBACK_SPEEDS:
+            action = speed_menu.addAction(f"{speed:g}×")
+            action.setData(speed)
+            action.setCheckable(True)
+            speed_group.addAction(action)
+            action.setChecked(speed == self.player.speed)
+        speed_group.triggered.connect(lambda action: self._set_speed(action.data()))
+        self.speed_button.setMenu(speed_menu)
+        progress_row.addWidget(self.speed_button)
+        self.mute_button = QPushButton("取消静音" if self.player.muted else "静音")
+        self.mute_button.setFixedWidth(78)
+        self.mute_button.setCheckable(True)
+        self.mute_button.setChecked(self.player.muted)
+        self.mute_button.toggled.connect(self._set_muted)
+        progress_row.addWidget(self.mute_button)
+        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider.setAccessibleName("音量")
+        self.volume_slider.setRange(0, 100)
+        self.volume_slider.setPageStep(10)
+        self.volume_slider.setFixedWidth(100)
+        self.volume_slider.setValue(self.player.volume)
+        self.volume_slider.valueChanged.connect(self._set_volume)
+        progress_row.addWidget(self.volume_slider)
+        self.volume_label = QLabel(f"音量 {self.player.volume}%")
+        self.volume_label.setFixedWidth(76)
+        progress_row.addWidget(self.volume_label)
         controls_layout.addLayout(progress_row)
         self.status = QLabel("等待播放")
         self.status.setObjectName("status")
@@ -245,6 +281,23 @@ class PlayerWindow(QMainWindow):
         layout.addWidget(controls)
         self.setCentralWidget(main)
         self.library.query.setFocus()
+
+    def _set_speed(self, speed: float):
+        self.player.set_speed(speed)
+        self.speed_button.setText(f"倍速 {speed:g}×")
+        self.settings.setValue("playback/speed", speed)
+
+    def _set_volume(self, volume: int):
+        self.player.set_volume(volume)
+        self.volume_label.setText(f"音量 {volume}%")
+        self.settings.setValue("audio/volume", volume)
+        if volume > 0 and self.mute_button.isChecked():
+            self.mute_button.setChecked(False)
+
+    def _set_muted(self, muted: bool):
+        self.player.set_muted(muted)
+        self.mute_button.setText("取消静音" if muted else "静音")
+        self.settings.setValue("audio/muted", muted)
 
     def open_address(self):
         url = self.address.text().strip()

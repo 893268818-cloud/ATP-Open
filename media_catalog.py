@@ -7,7 +7,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-VIDEO_SUFFIXES = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".wmv"}
+VIDEO_SUFFIXES = {
+    ".3gp", ".avi", ".flv", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4",
+    ".mpeg", ".mpg", ".mts", ".rmvb", ".ts", ".vob", ".webm", ".wmv",
+}
 LIST_SUFFIXES = {".m3u", ".m3u8"}
 EPISODE_LABEL = re.compile(
     r"^(?P<title>.*?)(?P<episode>第\s*[0-9〇零一二三四五六七八九十百两]+\s*[集话話]"

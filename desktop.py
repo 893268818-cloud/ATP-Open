@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import urllib.request
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 from atp_config import APP_NAME, DATA, create_application
@@ -32,8 +33,7 @@ logging.basicConfig(
 )
 
 import shiboken6  # noqa: E402
-import uvicorn  # noqa: E402
-from PySide6.QtCore import QCoreApplication, QEvent, QFile, QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot  # noqa: E402
+from PySide6.QtCore import QCoreApplication, QEvent, QFile, QObject, Qt, QTimer, QUrl, Signal, Slot  # noqa: E402
 from PySide6.QtGui import QDesktopServices, QFont, QKeySequence, QShortcut  # noqa: E402
 from PySide6.QtNetwork import QNetworkCookie  # noqa: E402
 from PySide6.QtWebChannel import QWebChannel  # noqa: E402
@@ -48,7 +48,7 @@ from app import DATABASE, STYLE, PlayerWindow  # noqa: E402
 from downloads import DownloadsDialog, link_kind  # noqa: E402
 from keke_online import OnlineDetails, OnlineLine  # noqa: E402
 from line_speed import LINE_LIMIT, LineSpeedRace  # noqa: E402
-from media_catalog import MediaItem, normalized  # noqa: E402
+from media_catalog import VIDEO_SUFFIXES, MediaItem, normalized  # noqa: E402
 from online_playback import OnlinePlayback  # noqa: E402
 from resume_store import OnlineResume, ResumeStore  # noqa: E402
 
@@ -72,6 +72,7 @@ class EmbeddedServer:
     """在后台线程运行 uvicorn。先绑定端口 0 再把套接字交给 uvicorn，避免端口竞争。"""
 
     def __init__(self):
+        import uvicorn
         from server.main import app
 
         self.app = app
@@ -171,9 +172,10 @@ if (location.origin === {json.dumps(origin.toString())}) {{
 
 
 class DesktopWindow(PlayerWindow):
-    def __init__(self, store: ResumeStore, server: EmbeddedServer):
+    def __init__(self, store: ResumeStore, server: EmbeddedServer | None = None):
         super().__init__(store)
         self.server = server
+        self.view = None
         self.downloads = None
         self.download_resolver = None
         self.episode = None
@@ -187,7 +189,6 @@ class DesktopWindow(PlayerWindow):
         self.line_speed = LineSpeedRace(self)
         self.line_speed.selected.connect(self._fastest_line_ready)
         self.line_speed.unavailable.connect(self._open_requested_line)
-        self.settings = QSettings(str(DATA / "player.ini"), QSettings.Format.IniFormat)
         self.next_timer = QTimer(self)
         self.next_timer.setSingleShot(True)
         self.next_timer.timeout.connect(self._play_next)
@@ -197,13 +198,22 @@ class DesktopWindow(PlayerWindow):
         self.setMinimumSize(1000, 680)
 
         # 播放页：沿用 PlayerWindow 的界面，隐藏旧的搜索区和地址栏，加上返回栏
-        player_page = self.takeCentralWidget()
+        self.player_page = self.takeCentralWidget()
         for widget in (self.heading, self.library, self.address_bar):
             widget.hide()
-        player_page.layout().insertWidget(0, self._build_player_bar())
+        self.player_page.layout().insertWidget(0, self._build_player_bar())
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.player_page)
+        self.setCentralWidget(self.stack)
+        self._build_shortcuts()
+        if server is not None:
+            self._open_library()
 
-        # 片库页
-        self.origin = QUrl(server.base)
+    def _open_library(self):
+        if self.server is None:
+            self.server = EmbeddedServer()
+            self.server.start()
+        self.origin = QUrl(self.server.base)
         self.profile = QWebEngineProfile("library", self)
         self.profile.setPersistentStoragePath(str(DATA / "webengine"))
         self.profile.setCachePath(str(DATA / "webengine-cache"))
@@ -220,11 +230,8 @@ class DesktopWindow(PlayerWindow):
         self.view.setStyleSheet("background: #0e0f13;")
         self.page.setBackgroundColor(Qt.GlobalColor.black)
 
-        self.stack = QStackedWidget()
-        self.stack.addWidget(self.view)
-        self.stack.addWidget(player_page)
-        self.setCentralWidget(self.stack)
-        self._build_shortcuts()
+        self.stack.insertWidget(0, self.view)
+        self.stack.setCurrentWidget(self.view)
         self._wait_for_server()
 
     # ---------- 界面 ----------
@@ -311,7 +318,7 @@ class DesktopWindow(PlayerWindow):
         elif time.monotonic() >= deadline or not self.server.thread.is_alive():
             QMessageBox.critical(self, APP_NAME, f"片库服务启动失败，详情见 {DATA / 'app.log'}。")
         else:
-            QTimer.singleShot(50, lambda: self._wait_for_server(deadline))
+            QTimer.singleShot(50, self, lambda: self._wait_for_server(deadline))
 
     # ---------- 来自片库页的动作 ----------
 
@@ -395,6 +402,28 @@ class DesktopWindow(PlayerWindow):
             f"window.desktopSourceMessage && desktopSourceMessage({json.dumps(message)}, {json.dumps(error)})")
 
     # ---------- 播放 ----------
+
+    def play_local_file(self, filename: str):
+        path = Path(filename)
+        if path.suffix.lower() not in VIDEO_SUFFIXES:
+            QMessageBox.warning(self, APP_NAME, "不支持这个视频文件格式。")
+            return
+        try:
+            path = path.resolve(strict=True)
+            if not path.is_file():
+                raise OSError("Not a file")
+        except (OSError, ValueError, RuntimeError):
+            QMessageBox.warning(self, APP_NAME, "找不到这个视频文件，或当前无法读取。")
+            return
+
+        self.next_timer.stop()
+        self.line_speed.cancel()
+        self._save_position()
+        self.episode = None
+        self.online_details = None
+        self.online_line = None
+        self._show_player(path.stem, False, False)
+        self._play(str(path), path.stem)
 
     def play_episode(self, episode_id: int):
         info = self.server.api("GET", f"/api/episodes/{episode_id}")
@@ -576,7 +605,7 @@ class DesktopWindow(PlayerWindow):
             self.line_button.setToolTip(f"当前线路 {self.online_line.name}")
             self.auto_line_button.setEnabled(bool(self._backup_episodes()))
             self.fastest_line_button.setEnabled(self.auto_line_button.isEnabled())
-        self.stack.setCurrentIndex(1)
+        self.stack.setCurrentWidget(self.player_page)
         self._enable_player_shortcuts(True)
         self.setWindowTitle(f"{label} · {APP_NAME}")
 
@@ -592,7 +621,7 @@ class DesktopWindow(PlayerWindow):
                 self.status.setText(str(exc))
 
     def _play_next(self):
-        if self.stack.currentIndex() == 1:
+        if self.stack.currentWidget() is self.player_page:
             self._play_sibling("next")
 
     def _nudge(self, seconds: float):
@@ -646,6 +675,13 @@ class DesktopWindow(PlayerWindow):
             self.next_timer.start(NEXT_EPISODE_DELAY)
 
     def show_library(self):
+        if self.view is None:
+            try:
+                self._open_library()
+            except (OSError, sqlite3.Error):
+                log.exception("library startup failed")
+                QMessageBox.warning(self, APP_NAME, f"片库服务启动失败，详情见 {DATA / 'app.log'}。")
+                return
         self.next_timer.stop()
         self.line_speed.cancel()
         self._save_position()
@@ -666,7 +702,7 @@ class DesktopWindow(PlayerWindow):
         if self.isFullScreen():
             self.showNormal()
         self._enable_player_shortcuts(False)
-        self.stack.setCurrentIndex(0)
+        self.stack.setCurrentWidget(self.view)
         self.setWindowTitle(APP_NAME)
         self.view.setFocus()
         self.page.runJavaScript(f"window.desktopRefresh && desktopRefresh({json.dumps(selection)})")
@@ -697,30 +733,35 @@ class DesktopWindow(PlayerWindow):
             self.downloads.shutdown()
         super().closeEvent(event)
         # 网页必须先于其 profile 销毁，否则 Qt WebEngine 会在退出时报错
-        self.view.setPage(QWebEnginePage(self.view))
-        shiboken6.delete(self.page)
+        if self.view is not None:
+            self.view.setPage(QWebEnginePage(self.view))
+            shiboken6.delete(self.page)
 
 
-def main():
+def main(filename: str | None = None):
     application = create_application()
     if sys.platform == "win32":
         application.setFont(QFont("Microsoft YaHei UI", 10))
     application.setStyleSheet(DESKTOP_STYLE)
     try:
         store = ResumeStore(DATABASE)
-        server = EmbeddedServer()
+        server = None if filename else EmbeddedServer()
     except (OSError, sqlite3.Error):
         log.exception("startup failed")
         QMessageBox.critical(None, APP_NAME, "无法初始化本地数据，请检查数据目录的写入权限。")
         return 1
-    server.start()
+    if server is not None:
+        server.start()
     window = DesktopWindow(store, server)
     window.show()
+    if filename:
+        QTimer.singleShot(0, lambda: window.play_local_file(filename))
     result = application.exec()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    server.stop()
+    if window.server is not None:
+        window.server.stop()
     return result
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1] if len(sys.argv) > 1 else None))

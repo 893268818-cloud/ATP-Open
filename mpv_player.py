@@ -10,6 +10,9 @@ from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signa
 from PySide6.QtNetwork import QLocalSocket
 
 
+DEFAULT_VOLUME = 50
+
+
 class MpvPlayer(QObject):
     property_changed = Signal(str, object)
     loaded = Signal()
@@ -24,6 +27,9 @@ class MpvPlayer(QObject):
     def __init__(self, executable: Path, parent=None):
         super().__init__(parent)
         self.executable = executable
+        self.volume = DEFAULT_VOLUME
+        self.muted = False
+        self.speed = 1.0
         self.pipe_name = f"hls-player-{uuid.uuid4().hex}"
         self.surface = None
         self.socket_directory = None
@@ -91,7 +97,8 @@ class MpvPlayer(QObject):
                 "--no-input-media-keys", "--no-stop-screensaver",
                 "--no-save-position-on-quit", "--cache-on-disk=no",
                 "--ytdl=no", "--tls-verify=yes", "--network-timeout=12",
-                "--volume=50", f"--wid={parent_window & 0xffffffff}",
+                f"--volume={self.volume}", f"--mute={'yes' if self.muted else 'no'}",
+                f"--wid={parent_window & 0xffffffff}",
                 f"--input-ipc-server={self.pipe_name}",
             ])
             self.process.start()
@@ -102,6 +109,18 @@ class MpvPlayer(QObject):
 
     def set_paused(self, paused: bool):
         self._send(["set_property", "pause", paused])
+
+    def set_speed(self, speed: float):
+        self.speed = speed
+        self._send(["set_property", "speed", self.speed])
+
+    def set_volume(self, volume: int):
+        self.volume = max(0, min(100, volume))
+        self._send(["set_property", "volume", self.volume])
+
+    def set_muted(self, muted: bool):
+        self.muted = muted
+        self._send(["set_property", "mute", self.muted])
 
     def seek(self, position: float):
         self._send(["seek", position, "absolute+exact"], "seek")
@@ -145,6 +164,9 @@ class MpvPlayer(QObject):
 
     def _connected(self):
         self.retry.stop()
+        self.set_volume(self.volume)
+        self.set_muted(self.muted)
+        self.set_speed(self.speed)
         for index, property_name in enumerate(self.observed_properties, 1):
             self._send(["observe_property", index, property_name])
         self._send_load()
