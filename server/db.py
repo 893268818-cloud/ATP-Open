@@ -84,6 +84,34 @@ MIGRATIONS = [
         VALUES (new.id, new.name, new.original_name, new.pinyin, new.initials, new.overview, new.genres);
     END;
     """,
+    # v2
+    """
+    CREATE TABLE IF NOT EXISTS online_history (
+        work_id       TEXT PRIMARY KEY,
+        name          TEXT NOT NULL,
+        poster        TEXT NOT NULL DEFAULT '',
+        line_id       TEXT NOT NULL DEFAULT '',
+        episode_label TEXT NOT NULL DEFAULT '',
+        progress_key  TEXT NOT NULL DEFAULT '',
+        seconds       REAL NOT NULL,
+        duration      REAL,
+        updated_at    REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS online_history_recent ON online_history(updated_at DESC);
+    """,
+    # v3
+    """
+    CREATE TABLE IF NOT EXISTS online_episode_state (
+        progress_key  TEXT PRIMARY KEY,
+        work_id       TEXT NOT NULL,
+        episode_label TEXT NOT NULL DEFAULT '',
+        seconds       REAL NOT NULL DEFAULT 0,
+        duration      REAL,
+        watched       INTEGER NOT NULL DEFAULT 0,
+        updated_at    REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS online_episode_work ON online_episode_state(work_id, updated_at DESC);
+    """,
 ]
 
 

@@ -161,6 +161,17 @@ def smoke_search_filters(window):
             document.querySelectorAll('.online-results .online-result').length === 2 &&
             !document.querySelector('.search-pages')
         """), "Switching type resets the page")
+    with patch("server.main.search_titles", return_value=()):
+        window.page.runJavaScript("location.hash = '#/search?" + urlencode({"q": "电影43"}) + "'")
+        wait_for(window, lambda: evaluate(window, """
+            document.querySelector('.results-head h1')?.textContent === '「电影43」的搜索结果' &&
+            document.querySelector('.results-head .muted')?.textContent === '共 0 部' &&
+            document.querySelector('#view .empty')?.textContent === '没有符合条件的影片'
+        """), "Show the empty search result")
+        assert evaluate(window, """
+            [...document.querySelector('#view > div').childNodes]
+              .every(node => node.nodeType !== Node.TEXT_NODE || !node.textContent.trim())
+        """)
     print("Combined category counts, three numbered pages, and detail navigation verified.")
 
 

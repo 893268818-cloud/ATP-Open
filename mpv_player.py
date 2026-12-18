@@ -18,7 +18,8 @@ class MpvPlayer(QObject):
     seek_failed = Signal(str)
 
     observed_properties = (
-        "time-pos", "duration", "seekable", "seeking", "pause", "paused-for-cache"
+        "time-pos", "duration", "seekable", "seeking", "pause", "paused-for-cache",
+        "volume", "mute", "speed", "track-list", "aid", "sid", "osd-dimensions",
     )
 
     def __init__(self, executable: Path, parent=None):
@@ -89,7 +90,11 @@ class MpvPlayer(QObject):
                 "--no-config", "--idle=yes", "--no-terminal", "--no-osc",
                 "--no-input-default-bindings", "--no-input-cursor",
                 "--no-input-media-keys", "--no-stop-screensaver",
-                "--no-save-position-on-quit", "--cache-on-disk=no",
+                "--no-save-position-on-quit", "--hwdec=auto-safe",
+                "--vd-lavc-threads=4",
+                "--cache=yes", "--cache-on-disk=no",
+                "--demuxer-max-bytes=24MiB", "--demuxer-max-back-bytes=4MiB",
+                "--demuxer-readahead-secs=15", "--demuxer-donate-buffer=no",
                 "--ytdl=no", "--tls-verify=yes", "--network-timeout=12",
                 "--volume=50", f"--wid={parent_window & 0xffffffff}",
                 f"--input-ipc-server={self.pipe_name}",
@@ -103,17 +108,60 @@ class MpvPlayer(QObject):
     def set_paused(self, paused: bool):
         self._send(["set_property", "pause", paused])
 
+    def set_volume(self, volume: float):
+        self._send(["set_property", "volume", max(0.0, min(150.0, float(volume)))])
+
+    def set_mute(self, muted: bool):
+        self._send(["set_property", "mute", bool(muted)])
+
+    def set_speed(self, speed: float):
+        self._send(["set_property", "speed", max(0.25, min(4.0, float(speed)))])
+
+    def set_audio_track(self, track_id):
+        self._send(["set_property", "aid", track_id])
+
+    def set_subtitle_track(self, track_id):
+        self._send(["set_property", "sid", track_id])
+
+    def set_video_crop(self, crop: str):
+        self._send(["set_property", "video-crop", crop or ""])
+
+    def set_osd_overlay(self, payload: dict):
+        self._send(payload)
+
     def seek(self, position: float):
         self._send(["seek", position, "absolute+exact"], "seek")
 
     def stop(self):
-        """停止当前视频但保留 mpv 进程，下次播放无需重新启动。"""
+        """停止当前视频并清理播放列表与解复用缓存，保留 mpv 进程以加快同会话换线/切集。"""
         self.load_number += 1
         self.retry.stop()
         self.load_timer.stop()
         self.pending_load = None
         self.selected_entry = None
         self._send(["stop"])
+        self._send(["playlist-clear"])
+
+    def release_idle(self):
+        """退回片库后彻底释放 libmpv 渲染上下文与硬解缓冲，回收闲置显存与物理内存。"""
+        self.stop()
+        if self.surface is None:
+            return
+        self.socket.blockSignals(True)
+        self.socket.disconnectFromServer()
+        if self.socket.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+            self.socket.waitForDisconnected(300)
+        self.socket.abort()
+        self.socket.blockSignals(False)
+        self.buffer.clear()
+        self.requests.clear()
+        self.started_entry = None
+        self.loaded_entry = None
+        self.surface.shutdown()
+        try:
+            Path(self.pipe_name).unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def close(self):
         self.closing = True
@@ -159,7 +207,7 @@ class MpvPlayer(QObject):
         self._send(["loadfile", url, "replace", -1, options], "load")
         self.load_timer.start(20_000)
 
-    def _send(self, command: list, action: str | None = None):
+    def _send(self, command: list | dict, action: str | None = None):
         if self.socket.state() != QLocalSocket.LocalSocketState.ConnectedState:
             return
         self.request_id += 1

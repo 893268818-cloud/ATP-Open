@@ -90,6 +90,7 @@ class MacVideo(QOpenGLWidget):
         self.resolve_symbol = GetProcAddress(self._resolve)
         self.notify_frame = Callback(lambda _: self.frame_ready.emit())
         self.frame_ready.connect(self.update, Qt.ConnectionType.QueuedConnection)
+        self.setMouseTracking(True)
 
     def start(self, socket_path: str):
         """首次播放时初始化 libmpv 和当前 Qt 渲染区域。"""
@@ -104,6 +105,13 @@ class MacVideo(QOpenGLWidget):
         try:
             options = {
                 "vo": "libmpv", "config": "no", "terminal": "no", "idle": "yes",
+                "hwdec": "auto-safe",
+                "vd-lavc-threads": "4",
+                "cache": "yes", "cache-on-disk": "no",
+                "demuxer-max-bytes": "24MiB",
+                "demuxer-max-back-bytes": "4MiB",
+                "demuxer-readahead-secs": "15",
+                "demuxer-donate-buffer": "no",
                 "ytdl": "no", "tls-verify": "yes", "network-timeout": "12", "volume": "50",
                 "input-ipc-server": socket_path,
             }
@@ -140,7 +148,7 @@ class MacVideo(QOpenGLWidget):
         """按屏幕缩放比例渲染到 Qt 提供的帧缓冲。"""
         if not self.renderer:
             gl = self.context().functions()
-            gl.glClearColor(0.047, 0.059, 0.078, 1.0)
+            gl.glClearColor(0.027, 0.031, 0.043, 1.0)
             gl.glClear(0x4000)
             return
         scale = self.devicePixelRatioF()
@@ -150,13 +158,16 @@ class MacVideo(QOpenGLWidget):
         self.lib.mpv_render_context_render(self.renderer, params)
 
     def shutdown(self):
-        """关闭时先停渲染和回调，再释放播放实例。"""
+        """关闭或退回片库时先停渲染和回调，再彻底释放播放实例与显存缓冲。"""
         if self.renderer:
-            self.makeCurrent()
+            valid = self.isValid()
+            if valid:
+                self.makeCurrent()
             self.lib.mpv_render_context_set_update_callback(self.renderer, Callback(), None)
             self.lib.mpv_render_context_free(self.renderer)
             self.renderer = C.c_void_p()
-            self.doneCurrent()
+            if valid:
+                self.doneCurrent()
         if self.handle:
             self.lib.mpv_terminate_destroy(self.handle)
             self.handle = None

@@ -8,43 +8,48 @@ from PySide6.QtCore import QProcess, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from atp_config import find_tool
+from qt_glass import install_glass_button
 
 
 DOWNLOAD_STYLE = """
-QDialog#downloads { background: #121318; }
-QDialog#downloads QLabel, QDialog#downloads QLineEdit { color: #ecedf0; }
-QDialog#downloads QLabel#downloadMessage { color: #d5c6b4; }
+QDialog#downloads { background: #08090b; }
+QDialog#downloads QLabel, QDialog#downloads QLineEdit { color: #f5f5f7; }
+QDialog#downloads QLabel#downloadMessage { color: #d8c2a6; }
 QDialog#downloads QLabel#downloadSection { font-size: 15px; font-weight: 700; }
-QDialog#downloads QLineEdit, QDialog#downloads QPushButton {
-    background: #1f2129; border: 1px solid #333540; border-radius: 7px;
+QDialog#downloads QLineEdit {
+    background: rgba(24, 26, 32, 224); color: #f5f5f7;
+    border: 1px solid rgba(255, 255, 255, 36);
+    border-radius: 9px; padding: 6px 12px;
 }
-QDialog#downloads QLineEdit#downloadLocation { background: #181a21; color: #b8bac5; }
-QDialog#downloads QLineEdit { placeholder-text-color: #aeb1be; }
-QDialog#downloads QLineEdit:focus, QDialog#downloads QPushButton:focus { border-color: #f2b35b; }
-QDialog#downloads QPushButton:enabled:hover { background: #292b36; }
-QDialog#downloads QPushButton:disabled { background: #181a21; color: #7f8290; }
-QDialog#downloads QPushButton#startDownload {
-    background: #f2b35b; border-color: #f2b35b; color: #211306; font-weight: 700;
+QDialog#downloads QPushButton {
+    background: transparent; color: #f5f5f7; border: 0; padding: 6px 12px;
 }
-QDialog#downloads QPushButton#startDownload:enabled:hover { background: #ffc679; }
-QDialog#downloads QPushButton#startDownload:focus { border-color: #fff2df; }
-QDialog#downloads QPushButton#startDownload:disabled { background: #181a21; border-color: #333540; color: #9a9da9; }
-QStackedWidget#downloadTasks { background: #181a21; border: 1px solid #333540; border-radius: 8px; }
-QDialog#downloads QLabel#downloadEmpty { color: #aeb1be; }
-QDialog#downloads QScrollArea { background: #181a21; border: 0; }
-QWidget#downloadRows { background: #181a21; }
-QWidget#downloadHeader { background: #1f2129; border-bottom: 1px solid #333540; }
-QDialog#downloads QWidget#downloadHeader QLabel { color: #b8bac5; }
+QDialog#downloads QLineEdit#downloadLocation { background: #131417; color: #a6aab5; }
+QDialog#downloads QLineEdit { placeholder-text-color: #8c919e; }
+QDialog#downloads QLineEdit:focus { border-color: #f5b857; }
+QDialog#downloads QPushButton#startDownload { color: #0c0d10; font-weight: 700; }
+QStackedWidget#downloadTasks { background: #131417; border: 1px solid rgba(255, 255, 255, 26); border-radius: 10px; }
+QDialog#downloads QLabel#downloadEmpty { color: #a6aab5; }
+QDialog#downloads QScrollArea { background: #131417; border: 0; }
+QWidget#downloadRows { background: #131417; }
+QWidget#downloadHeader { background: #1c1e23; border-bottom: 1px solid rgba(255, 255, 255, 22); }
+QDialog#downloads QWidget#downloadHeader QLabel { color: #a6aab5; font-weight: 600; }
 QDialog#downloads QPushButton#downloadTask {
-    background: #181a21; border: 1px solid transparent; border-bottom-color: #292b34; border-radius: 0; padding: 0;
+    background: #131417; border: 1px solid transparent; border-bottom-color: rgba(255, 255, 255, 18); border-radius: 0; padding: 0;
 }
-QDialog#downloads QPushButton#downloadTask:hover { background: #22242d; }
-QDialog#downloads QPushButton#downloadTask:checked { background: #34291f; }
-QDialog#downloads QPushButton#downloadTask:focus { border-color: #f2b35b; }
+QDialog#downloads QPushButton#downloadTask:hover { background: #1c1e23; }
+QDialog#downloads QPushButton#downloadTask:checked { background: rgba(245, 184, 87, 36); }
+QDialog#downloads QPushButton#downloadTask:focus { border-color: #f5b857; }
+QProgressBar#downloadBar {
+    background: rgba(255, 255, 255, 24); border: 0; border-radius: 1px;
+}
+QProgressBar#downloadBar::chunk { background: #f5b857; border-radius: 1px; }
+QProgressBar#downloadBar[state="done"]::chunk { background: #6fcf8a; }
+QProgressBar#downloadBar[state="failed"]::chunk { background: #f07a6a; }
 """
 
 
@@ -73,13 +78,14 @@ def safe_name(text: str) -> str:
 class DownloadJob(QProcess):
     """下载到隐藏临时目录，成功后再交付文件。"""
 
-    def __init__(self, address, title, directory, row, status, panel):
+    def __init__(self, address, title, directory, row, status, bar, panel):
         super().__init__(panel)
         self.address = address
         self.title = title
         self.directory = directory
         self.row = row
         self.status = status
+        self.bar = bar
         self.panel = panel
         self.kind = link_kind(address)
         self.temporary = None
@@ -92,23 +98,38 @@ class DownloadJob(QProcess):
         self.finished.connect(self._finished)
         self.errorOccurred.connect(self._process_error)
 
+    def _set_bar(self, *, state: str, value: int | None = None, busy: bool = False):
+        self.bar.setProperty("state", state)
+        self.bar.style().unpolish(self.bar)
+        self.bar.style().polish(self.bar)
+        if busy:
+            self.bar.setRange(0, 0)
+        else:
+            self.bar.setRange(0, 100)
+            if value is not None:
+                self.bar.setValue(max(0, min(100, value)))
+
     def begin(self):
         """启动与链接类型对应的下载程序。"""
+        self.cancelled = False
+        self.result = None
+        self.kind = self.kind or link_kind(self.address)
         tool = "ffmpeg" if self.kind == "hls" else "aria2c"
         if not (executable := find_tool(tool)):
             package = "ffmpeg" if self.kind == "hls" else "aria2"
-            self._end(f"缺少 {tool}，可用 brew install {package} 安装。")
+            self._end(f"缺少 {tool}，可用 brew install {package} 安装。", ok=False)
             return
         try:
             if self.temporary is None:
                 self.directory.mkdir(parents=True, exist_ok=True)
                 self.temporary = tempfile.TemporaryDirectory(prefix=".atp-", dir=self.directory)
         except OSError:
-            self._end("无法写入下载位置，请换一个文件夹。")
+            self._end("无法写入下载位置，请换一个文件夹。", ok=False)
             return
         self.work = Path(self.temporary.name)
         self.working = True
         self.output = ""
+        self._set_bar(state="active", busy=True)
         if self.kind == "hls":
             self.media = self.work / f"{safe_name(self.title)}.mkv"
             args = [
@@ -136,16 +157,18 @@ class DownloadJob(QProcess):
             if results:
                 self._status(f"已写入视频 {results[-1]}")
         else:
-            results = re.findall(r"\((\d+%)\)", self.output)
+            results = re.findall(r"\((\d+)%\)", self.output)
             if results:
-                self._status(f"aria2 下载中 · {results[-1]}")
+                pct = int(results[-1])
+                self._set_bar(state="active", value=pct, busy=False)
+                self._status(f"aria2 下载中 · {pct}%")
 
     def _finished(self, code, exit_status):
         if self.cancelled:
-            self._end("已取消")
+            self._end("已取消", ok=False)
             return
         if code or exit_status != QProcess.ExitStatus.NormalExit:
-            self._end("下载失败，链接可能失效、无法访问或格式不受支持。")
+            self._end("下载失败，链接可能失效、无法访问或格式不受支持。", ok=False)
             return
         try:
             if self.kind == "hls":
@@ -175,12 +198,12 @@ class DownloadJob(QProcess):
                 for path in files:
                     path.rename(self.result / path.name)
         except ValueError as exc:
-            self._end(str(exc))
+            self._end(str(exc), ok=False)
             return
         except OSError:
-            self._end("无法保存下载文件，请检查磁盘空间和目录权限。")
+            self._end("无法保存下载文件，请检查磁盘空间和目录权限。", ok=False)
             return
-        self._end("已完成")
+        self._end("已完成", ok=True)
 
     def _publish_file(self, source: Path) -> Path:
         """预留不重名的目标路径，再在同一个文件系统内移动文件。"""
@@ -207,18 +230,19 @@ class DownloadJob(QProcess):
 
     def _process_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
-            self._end("下载程序未能启动，请检查安装。")
+            self._end("下载程序未能启动，请检查安装。", ok=False)
 
     def _status(self, message):
         self.status.setText(message)
         self.row.setToolTip(f"{self.title}\n{message}")
         self.row.setAccessibleName(f"{self.title}，{message}")
 
-    def _end(self, message):
+    def _end(self, message, *, ok: bool = False):
         self.working = False
         if self.temporary is not None:
             self.temporary.cleanup()
             self.temporary = None
+        self._set_bar(state="done" if ok else "failed", value=100 if ok else 0, busy=False)
         self._status(message)
         self.panel.update_actions()
 
@@ -247,9 +271,11 @@ class DownloadsDialog(QDialog):
         self.location.setReadOnly(True)
         self.location.home(False)
         choose = QPushButton("选择位置…")
+        install_glass_button(choose, radius=14.0)
         choose.clicked.connect(self._choose_directory)
         self.add_button = QPushButton("开始下载")
         self.add_button.setObjectName("startDownload")
+        install_glass_button(self.add_button, variant="primary", radius=14.0)
         self.add_button.clicked.connect(self.submit)
         form = QGridLayout()
         form.setHorizontalSpacing(12)
@@ -294,15 +320,22 @@ class DownloadsDialog(QDialog):
         rows.setSpacing(0)
         rows.addWidget(header)
         rows.addWidget(scroll, 1)
+        self.clear_button = QPushButton("清理已结束")
+        self.clear_button.clicked.connect(self._clear_finished)
+        self.retry_button = QPushButton("重试")
+        self.retry_button.clicked.connect(self._retry_selected)
         self.cancel_button = QPushButton("取消下载")
         self.cancel_button.clicked.connect(self._cancel_selected)
         self.open_button = QPushButton("打开位置")
         self.open_button.clicked.connect(self._open_selected)
-        self.cancel_button.setMinimumWidth(96)
-        self.open_button.setMinimumWidth(96)
+        for button in (self.clear_button, self.retry_button, self.cancel_button, self.open_button):
+            button.setMinimumWidth(88)
+            install_glass_button(button, radius=13.0)
         footer = QHBoxLayout()
         footer.setSpacing(10)
+        footer.addWidget(self.clear_button)
         footer.addStretch()
+        footer.addWidget(self.retry_button)
         footer.addWidget(self.cancel_button)
         footer.addWidget(self.open_button)
         self.tasks = QStackedWidget()
@@ -330,9 +363,18 @@ class DownloadsDialog(QDialog):
         self.update_actions()
 
     @staticmethod
-    def _task_columns(row, title, status):
-        """用原生控件展示任务和状态，保留固定列宽与键盘选中状态。"""
-        columns = QHBoxLayout(row)
+    def _task_columns(row, title, status, with_bar: bool = False):
+        """用原生控件展示任务和状态，可选在底部展示细长进度条。"""
+        wrapper = QVBoxLayout(row) if with_bar else None
+        if wrapper is not None:
+            wrapper.setContentsMargins(0, 0, 0, 0)
+            wrapper.setSpacing(0)
+            content = QWidget()
+            content.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            columns = QHBoxLayout(content)
+            wrapper.addWidget(content, 1)
+        else:
+            columns = QHBoxLayout(row)
         columns.setContentsMargins(12, 0, 12, 0)
         columns.setSpacing(12)
         for text in (title, status):
@@ -342,7 +384,17 @@ class DownloadsDialog(QDialog):
             label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             columns.addWidget(label, 1)
-        return label
+        if not with_bar:
+            return label
+        bar = QProgressBar()
+        bar.setObjectName("downloadBar")
+        bar.setTextVisible(False)
+        bar.setFixedHeight(3)
+        bar.setRange(0, 100)
+        bar.setValue(0)
+        bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        wrapper.addWidget(bar)
+        return label, bar
 
     def present(self, address="", title=""):
         """从下载菜单或当前播放地址打开面板。"""
@@ -377,11 +429,11 @@ class DownloadsDialog(QDialog):
         row = QPushButton()
         row.setObjectName("downloadTask")
         row.setCheckable(True)
-        row.setFixedHeight(44)
-        status = self._task_columns(row, title, "正在准备…")
+        row.setFixedHeight(48)
+        status, bar = self._task_columns(row, title, "正在准备…", with_bar=True)
         self.task_items.addButton(row, len(self.jobs))
         self.task_rows.insertWidget(self.task_rows.count() - 1, row)
-        job = DownloadJob(address, title, self.directory, row, status, self)
+        job = DownloadJob(address, title, self.directory, row, status, bar, self)
         self.jobs.append(job)
         self.tasks.setCurrentIndex(1)
         row.setChecked(True)
@@ -417,13 +469,38 @@ class DownloadsDialog(QDialog):
             self.location.home(False)
 
     def _selected_job(self):
-        row = self.task_items.checkedId()
-        return self.jobs[row] if 0 <= row < len(self.jobs) else None
+        checked = self.task_items.checkedButton()
+        return next((job for job in self.jobs if job.row is checked), None)
 
     def update_actions(self):
         job = self._selected_job()
         self.cancel_button.setEnabled(bool(job and job.working and not job.cancelled))
+        self.retry_button.setEnabled(bool(job and not job.working and not job.result))
         self.open_button.setEnabled(bool(job and job.result))
+        self.clear_button.setEnabled(any(not item.working for item in self.jobs))
+
+    def _retry_selected(self):
+        if (job := self._selected_job()) and not job.working and not job.result:
+            job.kind = link_kind(job.address)
+            job.begin()
+            self.update_actions()
+
+    def _clear_finished(self):
+        remaining = []
+        for job in self.jobs:
+            if job.working:
+                remaining.append(job)
+                continue
+            self.task_items.removeButton(job.row)
+            self.task_rows.removeWidget(job.row)
+            job.row.deleteLater()
+            job.deleteLater()
+        self.jobs = remaining
+        if not self.jobs:
+            self.tasks.setCurrentIndex(0)
+        elif self._selected_job() is None:
+            self.jobs[0].row.setChecked(True)
+        self.update_actions()
 
     def _cancel_selected(self):
         if job := self._selected_job():

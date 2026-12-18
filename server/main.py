@@ -14,7 +14,7 @@ import math
 import os
 import secrets
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -26,12 +26,16 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from keke_online import BASE_URL, OnlineCatalogError, OnlineDetails, catalog_page, online_details, recommendations, search_titles
-from media_catalog import MediaItem
+from keke_online import (
+    BASE_URL, OnlineCatalogError, OnlineDetails, cached_online_titles, cached_trending_titles,
+    catalog_page, online_details, recommendations, search_titles,
+)
+from media_catalog import MediaItem, normalized
 from resume_store import ResumeStore
+from tmdb_enricher import enrich_online_title, extract_episode_number
 
 from .db import Database
-from .indexer import Indexer
+from .indexer import Indexer, pinyin_keys
 from .relay import Relay
 from .search import SearchEngine, SearchKind
 
@@ -52,6 +56,7 @@ log = logging.getLogger("hls.server")
 
 class Services:
     def __init__(self, data_dir: Path):
+        self.data_dir = data_dir
         self.db = Database(data_dir / "library.sqlite3")
         self.indexer = Indexer(self.db)
         self.search = SearchEngine(self.db)
@@ -59,13 +64,32 @@ class Services:
         self.relay = Relay(data_dir)
         self.playback_titles: dict[str, OnlineDetails] = {}
         self.playback_lock = Lock()
+        self.clean_playlists: OrderedDict[str, str] = OrderedDict()
+        self.clean_lock = Lock()
+
+    def register_clean_playlist(self, playlist: str) -> str:
+        playlist_id = secrets.token_urlsafe(24)
+        with self.clean_lock:
+            self.clean_playlists[playlist_id] = playlist
+            self.clean_playlists.move_to_end(playlist_id)
+            while len(self.clean_playlists) > 6:
+                self.clean_playlists.popitem(last=False)
+        return playlist_id
+
+    def clear_clean_playlists(self):
+        with self.clean_lock:
+            self.clean_playlists.clear()
+
+    def clean_playlist(self, playlist_id: str) -> str | None:
+        with self.clean_lock:
+            return self.clean_playlists.get(playlist_id)
 
     def remember_playback_title(self, details: OnlineDetails) -> str:
         # 播放页与片库服务在同一进程，传递引用可复用同一份线路列表。
         ref = secrets.token_urlsafe(18)
         with self.playback_lock:
             self.playback_titles[ref] = details
-            if len(self.playback_titles) > 24:
+            if len(self.playback_titles) > 16:
                 self.playback_titles.pop(next(iter(self.playback_titles)))
         return ref
 
@@ -102,7 +126,8 @@ async def guard(request: Request, call_next):
     path = request.url.path
     if TOKEN and path.startswith("/api/") and path != "/api/health":
         supplied = (request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-                    or request.cookies.get("hls_token", ""))
+                    or request.cookies.get("hls_token", "")
+                    or (request.query_params.get("token", "") if path.startswith("/api/online/clean/") else ""))
         if not hmac.compare_digest(supplied.encode(), TOKEN.encode()):
             return JSONResponse({"detail": "需要访问令牌"}, status_code=401)
     response = await call_next(request)
@@ -149,11 +174,14 @@ def online_catalog(
     genre: str = Query("", max_length=40),
     region: str = Query("", max_length=40),
     year: str = Query("", max_length=40),
+    order: Literal["1", "2", "3", "4"] = Query("3"),
     page: int = Query(1, ge=1, le=10000),
 ):
     """返回分类影片、片源提供的筛选选项和翻页状态。"""
+    if category == "shorts" and order == "4":
+        raise HTTPException(422, "短剧片源暂不支持按评分排序。")
     try:
-        result = catalog_page(category, genre, region, year, page)
+        result = catalog_page(category, genre, region, year, page, order=order)
     except OnlineCatalogError as exc:
         raise HTTPException(502, str(exc)) from exc
     for key, value in (("genre", genre), ("region", region), ("year", year)):
@@ -174,6 +202,36 @@ def online_title(request: Request, work_id: int, name: str = Query(min_length=1,
     default = details.lines[0] if details.lines else None
     selected = next((available for available in details.lines if available.id == line), default)
     episodes = selected.episodes if selected else ()
+    positions = services.desktop_progress.positions(
+        (item.progress_key or item.address, *item.previous_addresses) for item in episodes
+    )
+    with services.db.connect() as db:
+        state_rows = {
+            row["progress_key"]: dict(row)
+            for row in db.execute("SELECT * FROM online_episode_state WHERE work_id=?", (str(work_id),))
+        }
+        history_row = db.execute(
+            "SELECT progress_key, seconds, duration FROM online_history WHERE work_id=?",
+            (str(work_id),),
+        ).fetchone()
+    episode_states = []
+    for item, pos in zip(episodes, positions):
+        keys = (item.progress_key or item.address, *item.previous_addresses)
+        saved = next((state_rows[k] for k in keys if k in state_rows), None)
+        hist_match = history_row if (history_row and history_row["progress_key"] in keys) else None
+        seconds = float(pos or (saved["seconds"] if saved else 0) or (hist_match["seconds"] if hist_match else 0) or 0)
+        duration = (saved["duration"] if saved and saved["duration"] else None) or (
+            hist_match["duration"] if hist_match and hist_match["duration"] else None
+        )
+        watched = bool(saved["watched"]) if saved else False
+        if not watched and duration and seconds >= duration * FINISHED_RATIO:
+            watched = True
+        episode_states.append({
+            "seconds": 0.0 if watched and pos == 0 else seconds,
+            "duration": duration,
+            "watched": watched,
+            "episode_number": extract_episode_number(item.episode),
+        })
     return {
         **asdict(details.title),
         "source_url": show.address,
@@ -181,15 +239,95 @@ def online_title(request: Request, work_id: int, name: str = Query(min_length=1,
         "line_id": selected.id if selected else "",
         "lines": [{"id": item.id, "name": item.name, "episode_count": len(item.episodes)} for item in details.lines],
         "episodes": [asdict(item) for item in episodes],
-        "positions": services.desktop_progress.positions((item.progress_key or item.address, *item.previous_addresses)
-                                                         for item in episodes),
+        "positions": positions,
+        "episode_states": episode_states,
     }
+
+
+@app.get("/api/online/titles/{work_id}/enrich")
+def online_title_enrich(
+    request: Request,
+    work_id: int,
+    name: str = Query(min_length=1, max_length=240),
+    tags: str = Query("", max_length=400),
+    episodes: int = Query(1, ge=1, le=5000),
+):
+    """后台静默通过 TMDB 补齐在线影片的影院级元数据（高清背景、Logo、分集剧照与演职员）。"""
+    tag_list = [part.strip() for part in tags.split(",") if part.strip()]
+    return enrich_online_title(
+        str(work_id),
+        name,
+        tags=tag_list,
+        episode_count=episodes,
+        data_dir=svc(request).data_dir,
+    )
+
+
+def _match_cached_online(query: str, limit: int = 4) -> list[dict]:
+    term = normalized(query).replace(" ", "")
+    if not term:
+        return []
+    scored = []
+    for item in cached_online_titles():
+        name_norm = normalized(item.name).replace(" ", "")
+        pinyin, initials = pinyin_keys(item.name)
+        score = 0
+        matched = ""
+        if name_norm == term:
+            score = 100
+        elif name_norm.startswith(term):
+            score = 88
+        elif term in name_norm:
+            score = 72
+        elif term.isascii():
+            if initials == term:
+                score, matched = 86, "initials"
+            elif initials.startswith(term) and len(term) >= 2:
+                score, matched = 76, "initials"
+            elif pinyin == term:
+                score, matched = 84, "pinyin"
+            elif pinyin.startswith(term) and len(term) >= 2:
+                score, matched = 70, "pinyin"
+        if score:
+            scored.append((score, item, matched))
+    scored.sort(key=lambda entry: (-entry[0], entry[1].name))
+    return [{**asdict(item), "matched": matched or item.matched} for _, item, matched in scored[:limit]]
+
+
+class SearchHistoryIn(BaseModel):
+    query: str = Field(min_length=1, max_length=80)
+
+
+@app.get("/api/search/history")
+def get_search_history(request: Request, limit: int = Query(12, ge=1, le=30)):
+    return {"items": svc(request).search.recent_queries(limit)}
+
+
+@app.post("/api/search/history", status_code=204)
+def add_search_history(request: Request, body: SearchHistoryIn):
+    svc(request).search.record_query(body.query)
+    return Response(status_code=204)
+
+
+@app.delete("/api/search/history", status_code=204)
+def remove_search_history(request: Request, q: str = Query("", max_length=80)):
+    engine = svc(request).search
+    if q.strip():
+        engine.delete_query(q)
+    else:
+        engine.clear_queries()
+    return Response(status_code=204)
 
 
 @app.get("/api/search/suggest")
 def suggest(request: Request, q: str = Query("", max_length=80), limit: int = Query(8, ge=1, le=20)):
-    """边输边搜：轻量结果 + 高亮区间；空查询返回热门搜索词。"""
-    return svc(request).search.suggest(q, limit)
+    """边输边搜：轻量结果 + 高亮区间；空查询返回持久化最近搜索与热播发现。"""
+    payload = svc(request).search.suggest(q, limit)
+    if not q.strip():
+        payload["trending"] = [asdict(item) for item in cached_trending_titles(8)]
+    else:
+        payload["online_instant"] = _match_cached_online(q, min(limit, 5))
+    return payload
 
 
 @app.get("/api/search")
@@ -223,6 +361,8 @@ def search(
                                         offset=max(0, offset - online_total), limit=size - len(online_page))
     result.update(page=page, size=size)
     if include_online:
+        if q.strip() and (online_total > 0 or result["total"] > 0):
+            svc(request).search.record_query(q)
         online_counts.update(result["facets"]["kind"])
         result["facets"]["kind"] = dict(online_counts)
         result.update(local_total=result["total"], total=result["total"] + online_total,
@@ -260,17 +400,31 @@ def home(request: Request):
                  FROM progress p JOIN episode e ON e.progress_key = p.progress_key
                  JOIN title t ON t.id = e.title_id
                 ORDER BY p.updated_at DESC LIMIT 60""").fetchall()
+        online_rows = db.execute(
+            "SELECT * FROM online_history ORDER BY updated_at DESC LIMIT 20"
+        ).fetchall()
     continuing, seen = [], set()
     for r in rows:
         if r["title_id"] in seen:
             continue
         seen.add(r["title_id"])
         done = r["duration"] and r["seconds"] >= r["duration"] * FINISHED_RATIO
-        continuing.append({
+        continuing.append((r["updated_at"], {
+            "kind": "local",
             "title_id": r["title_id"], "name": r["name"], "episode_id": r["episode_id"],
             "label": r["label"], "seconds": r["seconds"], "duration": r["duration"], "finished": bool(done),
             "poster": f"/api/titles/{r['title_id']}/poster",
-        })
+        }))
+    for r in online_rows:
+        done = r["duration"] and r["seconds"] >= r["duration"] * FINISHED_RATIO
+        continuing.append((r["updated_at"], {
+            "kind": "online",
+            "work_id": r["work_id"], "name": r["name"], "line_id": r["line_id"],
+            "label": r["episode_label"], "seconds": r["seconds"], "duration": r["duration"],
+            "finished": bool(done), "poster": r["poster"],
+        }))
+    continuing.sort(key=lambda pair: pair[0], reverse=True)
+    merged_continue = [item for _, item in continuing[:12]]
     everything = engine.search("", sort="added", limit=200, log_query=False)
     genres = [g["value"] for g in everything["facets"]["genre"] if g["count"] >= 2][:6]  # 太稀疏的题材不单独成行
     rows_by_genre = [
@@ -280,7 +434,7 @@ def home(request: Request):
     featured = max(everything["items"], key=lambda t: (t["rating"] or 0, t["year"] or 0), default=None)
     return {
         "featured": featured,
-        "continue": continuing[:12],
+        "continue": merged_continue,
         "recent": everything["items"][:18],
         "genres": rows_by_genre,
         "total": everything["total"],
@@ -427,6 +581,18 @@ async def relay_episode(request: Request, episode_id: int):
     return await svc(request).relay.fetch(address)
 
 
+@app.get("/api/online/clean/{playlist_id}.m3u8")
+def serve_clean_playlist(request: Request, playlist_id: str):
+    playlist = svc(request).clean_playlist(playlist_id)
+    if playlist is None:
+        raise HTTPException(404, "过滤后的播放清单已过期")
+    return Response(
+        playlist,
+        media_type="application/vnd.apple.mpegurl",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.get("/api/relay")
 async def relay(request: Request, u: str = Query(max_length=4000), s: str = Query(max_length=64)):
     relay = svc(request).relay
@@ -437,6 +603,208 @@ async def relay(request: Request, u: str = Query(max_length=4000), s: str = Quer
 class ProgressIn(BaseModel):
     seconds: float = Field(ge=0)
     duration: float | None = Field(None, ge=0)
+
+
+class OnlineHistoryIn(BaseModel):
+    work_id: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=240)
+    poster: str = Field("", max_length=1000)
+    line_id: str = Field("", max_length=64)
+    episode_label: str = Field("", max_length=120)
+    progress_key: str = Field("", max_length=500)
+    seconds: float = Field(ge=0)
+    duration: float | None = Field(None, ge=0)
+
+
+@app.put("/api/online/history", status_code=204)
+def save_online_history(request: Request, body: OnlineHistoryIn):
+    if not math.isfinite(body.seconds):
+        raise HTTPException(422, "进度无效")
+    duration = body.duration if body.duration is not None and math.isfinite(body.duration) else None
+    watched = 1 if duration and body.seconds >= duration * FINISHED_RATIO else 0
+    now = time.time()
+    services = svc(request)
+    with services.db.write_lock, services.db.connect() as db:
+        db.execute(
+            """INSERT INTO online_history
+               (work_id, name, poster, line_id, episode_label, progress_key, seconds, duration, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(work_id) DO UPDATE SET
+                 name=excluded.name,
+                 poster=CASE WHEN excluded.poster != '' THEN excluded.poster ELSE online_history.poster END,
+                 line_id=excluded.line_id,
+                 episode_label=excluded.episode_label,
+                 progress_key=excluded.progress_key,
+                 seconds=excluded.seconds,
+                 duration=COALESCE(excluded.duration, online_history.duration),
+                 updated_at=excluded.updated_at""",
+            (body.work_id, body.name, body.poster, body.line_id, body.episode_label,
+             body.progress_key, body.seconds, duration, now),
+        )
+        if body.progress_key:
+            db.execute(
+                """INSERT INTO online_episode_state
+                   (progress_key, work_id, episode_label, seconds, duration, watched, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(progress_key) DO UPDATE SET
+                     episode_label=CASE WHEN excluded.episode_label != '' THEN excluded.episode_label ELSE online_episode_state.episode_label END,
+                     seconds=excluded.seconds,
+                     duration=COALESCE(excluded.duration, online_episode_state.duration),
+                     watched=CASE WHEN excluded.watched = 1 THEN 1
+                                  WHEN excluded.seconds >= 5 THEN 0
+                                  ELSE online_episode_state.watched END,
+                     updated_at=excluded.updated_at""",
+                (body.progress_key, body.work_id, body.episode_label, body.seconds, duration, watched, now),
+            )
+    return Response(status_code=204)
+
+
+class OnlineWatchedIn(BaseModel):
+    work_id: str = Field(min_length=1, max_length=40)
+    progress_key: str = Field(min_length=1, max_length=500)
+    previous_keys: list[str] = Field(default_factory=list, max_length=30)
+    episode_label: str = Field("", max_length=120)
+    watched: bool
+    duration: float | None = Field(None, ge=0)
+
+
+@app.put("/api/online/episodes/watched", status_code=204)
+def set_online_episode_watched(request: Request, body: OnlineWatchedIn):
+    """手动切换在线单集的已看/未看状态（同步清零桌面端续播点，重播从头开始）。"""
+    duration = body.duration if body.duration is not None and math.isfinite(body.duration) else None
+    now = time.time()
+    services = svc(request)
+    keys = {body.progress_key, *(k for k in body.previous_keys if k)}
+    with services.db.write_lock, services.db.connect() as db:
+        db.execute(
+            """INSERT INTO online_episode_state
+               (progress_key, work_id, episode_label, seconds, duration, watched, updated_at)
+               VALUES (?, ?, ?, 0, ?, ?, ?)
+               ON CONFLICT(progress_key) DO UPDATE SET
+                 episode_label=CASE WHEN excluded.episode_label != '' THEN excluded.episode_label ELSE online_episode_state.episode_label END,
+                 seconds=0,
+                 duration=COALESCE(excluded.duration, online_episode_state.duration),
+                 watched=excluded.watched,
+                 updated_at=excluded.updated_at""",
+            (body.progress_key, body.work_id, body.episode_label, duration, 1 if body.watched else 0, now),
+        )
+        services.desktop_progress.reset(keys)
+        row = db.execute(
+            "SELECT progress_key, duration FROM online_history WHERE work_id=?",
+            (body.work_id,),
+        ).fetchone()
+        if row and row["progress_key"] in keys:
+            target_duration = row["duration"] or duration or (1.0 if body.watched else None)
+            target_seconds = target_duration if (body.watched and target_duration) else 0.0
+            db.execute(
+                "UPDATE online_history SET seconds=?, duration=COALESCE(?, duration), updated_at=? WHERE work_id=?",
+                (target_seconds, target_duration, now, body.work_id),
+            )
+    return Response(status_code=204)
+
+
+def _remaining_minutes(seconds: float, duration: float | None, finished: bool) -> int | None:
+    if finished or not duration or duration <= 0:
+        return None
+    left = max(0.0, duration - seconds)
+    return max(1, int(round(left / 60))) if left >= 30 else None
+
+
+@app.get("/api/history")
+def watch_history(request: Request, limit: int = Query(60, ge=1, le=120)):
+    """返回合并后的全部观看记录（在线 + 本地），供独立「记录」页展示。"""
+    services = svc(request)
+    with services.db.connect() as db:
+        local_rows = db.execute(
+            """SELECT p.*, e.id AS episode_id, e.label, e.title_id, t.name
+                 FROM progress p JOIN episode e ON e.progress_key = p.progress_key
+                 JOIN title t ON t.id = e.title_id
+                ORDER BY p.updated_at DESC LIMIT ?""",
+            (limit * 2,),
+        ).fetchall()
+        online_rows = db.execute(
+            "SELECT * FROM online_history ORDER BY updated_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    entries, seen_local = [], set()
+    for r in local_rows:
+        if r["title_id"] in seen_local:
+            continue
+        seen_local.add(r["title_id"])
+        done = bool(r["duration"] and r["seconds"] >= r["duration"] * FINISHED_RATIO)
+        entries.append((r["updated_at"], {
+            "kind": "local",
+            "title_id": r["title_id"],
+            "name": r["name"],
+            "episode_id": r["episode_id"],
+            "label": r["label"],
+            "seconds": r["seconds"],
+            "duration": r["duration"],
+            "finished": done,
+            "remaining_minutes": _remaining_minutes(r["seconds"], r["duration"], done),
+            "poster": f"/api/titles/{r['title_id']}/poster",
+            "updated_at": r["updated_at"],
+        }))
+    for r in online_rows:
+        done = bool(r["duration"] and r["seconds"] >= r["duration"] * FINISHED_RATIO)
+        entries.append((r["updated_at"], {
+            "kind": "online",
+            "work_id": r["work_id"],
+            "name": r["name"],
+            "line_id": r["line_id"],
+            "label": r["episode_label"],
+            "seconds": r["seconds"],
+            "duration": r["duration"],
+            "finished": done,
+            "remaining_minutes": _remaining_minutes(r["seconds"], r["duration"], done),
+            "poster": r["poster"],
+            "updated_at": r["updated_at"],
+        }))
+    entries.sort(key=lambda pair: pair[0], reverse=True)
+    return {"items": [item for _, item in entries[:limit]]}
+
+
+@app.delete("/api/online/history/{work_id}", status_code=204)
+def delete_online_history(request: Request, work_id: str):
+    """移除单部在线影片的观看记录与单集已看/续播状态。"""
+    services = svc(request)
+    with services.db.write_lock, services.db.connect() as db:
+        keys = {
+            row[0]
+            for row in db.execute(
+                "SELECT progress_key FROM online_history WHERE work_id=? AND progress_key != '' "
+                "UNION SELECT progress_key FROM online_episode_state WHERE work_id=?",
+                (work_id, work_id),
+            )
+            if row[0]
+        }
+        db.execute("DELETE FROM online_history WHERE work_id=?", (work_id,))
+        db.execute("DELETE FROM online_episode_state WHERE work_id=?", (work_id,))
+        if keys:
+            services.desktop_progress.reset(keys)
+    return Response(status_code=204)
+
+
+@app.delete("/api/history", status_code=204)
+def clear_all_history(request: Request):
+    """清空全部在线与本地观看记录及续播点。"""
+    services = svc(request)
+    with services.db.write_lock, services.db.connect() as db:
+        keys = {
+            row[0]
+            for row in db.execute(
+                "SELECT progress_key FROM progress "
+                "UNION SELECT progress_key FROM online_history WHERE progress_key != '' "
+                "UNION SELECT progress_key FROM online_episode_state"
+            )
+            if row[0]
+        }
+        db.execute("DELETE FROM progress")
+        db.execute("DELETE FROM online_history")
+        db.execute("DELETE FROM online_episode_state")
+        if keys:
+            services.desktop_progress.reset(keys)
+    return Response(status_code=204)
 
 
 @app.put("/api/episodes/{episode_id}/progress", status_code=204)

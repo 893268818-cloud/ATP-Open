@@ -8,7 +8,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-    QMessageBox, QPushButton, QSlider, QStackedWidget, QStyle,
+    QMessageBox, QPushButton, QSizePolicy, QSlider, QStackedWidget, QStyle,
     QStyleOptionSlider, QVBoxLayout, QWidget,
 )
 
@@ -16,6 +16,7 @@ from atp_config import APP_NAME, DATA, ROOT, create_application
 from library_panel import LibraryPanel
 from media_catalog import MediaCatalog, MediaItem
 from mpv_player import MpvPlayer
+from qt_glass import install_glass_button, install_glass_panel
 from resume_store import ResumeStore
 
 
@@ -28,35 +29,52 @@ DATABASE = DATA / "progress.sqlite3"
 SLIDER_STEPS = 10_000
 
 STYLE = """
-QMainWindow, QWidget#main { background: #12161d; color: #e8ecf2; }
-QLabel { color: #e8ecf2; }
+QMainWindow, QWidget#main { background: #08090b; color: #f5f5f7; }
+QLabel { color: #f5f5f7; }
 QLabel#heading { font-size: 23px; font-weight: 700; }
-QLineEdit, QPushButton {
-    background: #1d242e; color: #e8ecf2;
-    border: 1px solid #354151; border-radius: 8px; padding: 9px 13px;
+QLineEdit {
+    background: rgba(24, 26, 32, 224); color: #f5f5f7;
+    border: 1px solid rgba(255, 255, 255, 36);
+    border-radius: 9px; padding: 7px 13px;
 }
-QLineEdit:focus, QPushButton:focus { border-color: #92e0ca; }
-QPushButton:hover { background: #283644; }
-QPushButton:disabled { color: #687687; background: #192029; border-color: #273141; }
-QPushButton#play { background: #91e1cc; color: #10261f; font-weight: 700; }
-QPushButton#play:hover { background: #b5efde; }
-QPushButton#play:disabled { background: #35574f; color: #b0c4be; }
-QListWidget, QMenu { background: #1b222c; color: #e8ecf2; border: 1px solid #354151; border-radius: 7px; }
-QListWidget::item { padding: 6px 10px; }
-QListWidget::item:selected, QMenu::item:selected { background: #38584f; color: #e8ecf2; }
-QFrame#controls {
-    background: #1b222c; border: 1px solid #2d3947; border-radius: 12px;
+QPushButton {
+    background: rgba(255, 255, 255, 20); color: #f5f5f7;
+    border: 1px solid rgba(255, 255, 255, 34);
+    border-radius: 9px; padding: 7px 13px;
 }
-QLabel#placeholder { background: #0c0f14; color: #9daebf; font-size: 15px; }
-QLabel#status, QLabel#clock { color: #a6b4c3; }
+QLineEdit:focus, QPushButton:focus { border-color: #f5b857; }
+QPushButton:hover { background: rgba(255, 255, 255, 34); border-color: rgba(255, 255, 255, 58); }
+QPushButton:pressed { background: rgba(255, 255, 255, 16); }
+QPushButton:disabled { color: #6b707e; background: rgba(20, 21, 26, 170); border-color: rgba(255, 255, 255, 18); }
+QPushButton#play {
+    background: transparent; border: 0; color: #0c0d10; font-weight: 700; padding: 7px 14px;
+}
+QListWidget, QMenu {
+    background: rgba(20, 22, 27, 244); color: #f5f5f7;
+    border: 1px solid rgba(255, 255, 255, 36);
+    border-radius: 10px; padding: 4px;
+}
+QListWidget::item { padding: 6px 10px; border-radius: 6px; }
+QMenu::item { padding: 7px 14px; border-radius: 6px; }
+QMenu::item:disabled { color: #6b707e; }
+QMenu::separator { height: 1px; background: rgba(255, 255, 255, 24); margin: 4px 8px; }
+QListWidget::item:selected, QMenu::item:selected { background: rgba(245, 184, 87, 46); color: #f5b857; }
+QFrame#controls { background: transparent; border: 0; }
+QLabel#placeholder {
+    background: #060709; color: #a6aab5; font-size: 15px; border-radius: 10px;
+}
+QLabel#status, QLabel#clock { color: #a6aab5; }
+QLabel#clock { font-size: 13px; font-weight: 600; }
 QSlider::groove:horizontal {
-    height: 5px; background: #39495a; border-radius: 2px;
+    height: 4px; background: rgba(255, 255, 255, 36); border-radius: 2px;
 }
-QSlider::sub-page:horizontal { background: #91e1cc; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: #f5b857; border-radius: 2px; }
 QSlider::handle:horizontal {
-    background: #b8efde; width: 13px; margin: -5px 0; border-radius: 6px;
+    background: #f9c878; border: 1px solid #120d04; width: 13px; height: 13px;
+    margin: -5px 0; border-radius: 7px;
 }
-QSlider::handle:horizontal:disabled { background: #627180; }
+QSlider::handle:horizontal:hover { background: #ffd894; }
+QSlider::handle:horizontal:disabled { background: #5a5f6d; border-color: #15171e; }
 """
 
 
@@ -165,9 +183,11 @@ class PlayerWindow(QMainWindow):
     def _build_ui(self):
         main = QWidget()
         main.setObjectName("main")
+        self.main_widget = main
         layout = QVBoxLayout(main)
-        layout.setContentsMargins(22, 18, 22, 20)
-        layout.setSpacing(14)
+        layout.setContentsMargins(20, 14, 20, 16)
+        layout.setSpacing(12)
+        self.main_layout = layout
 
         self.heading = QLabel(APP_NAME)
         self.heading.setObjectName("heading")
@@ -189,6 +209,7 @@ class PlayerWindow(QMainWindow):
         self.open_button = QPushButton("播放")
         self.open_button.setObjectName("play")
         self.open_button.setMinimumWidth(86)
+        install_glass_button(self.open_button, variant="primary", radius=13.0)
         self.open_button.clicked.connect(self.open_address)
         address_row.addWidget(self.open_button)
         layout.addWidget(self.address_bar)
@@ -205,24 +226,24 @@ class PlayerWindow(QMainWindow):
             self.player.surface = self.surface
         else:
             self.surface = QWidget()
-            self.surface.setStyleSheet("background: #0c0f14;")
+            self.surface.setStyleSheet("background: #07080b;")
             self.surface.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors)
             self.surface.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+            self.surface.setMouseTracking(True)
         self.screen.addWidget(self.surface)
         layout.addWidget(self.screen, 1)
 
         controls = QFrame()
         controls.setObjectName("controls")
+        install_glass_panel(controls, radius=18.0)
+        self.controls = controls
         controls_layout = QVBoxLayout(controls)
-        controls_layout.setContentsMargins(13, 11, 13, 9)
-        controls_layout.setSpacing(7)
+        controls_layout.setContentsMargins(16, 11, 16, 11)
+        controls_layout.setSpacing(8)
+        self.controls_layout = controls_layout
+
         progress_row = QHBoxLayout()
-        progress_row.setSpacing(13)
-        self.pause_button = QPushButton("暂停")
-        self.pause_button.setFixedWidth(74)
-        self.pause_button.setEnabled(False)
-        self.pause_button.clicked.connect(lambda: self.player.set_paused(not self.paused))
-        progress_row.addWidget(self.pause_button)
+        progress_row.setSpacing(14)
         self.progress = SeekSlider(Qt.Orientation.Horizontal)
         self.progress.setAccessibleName("播放进度")
         self.progress.setRange(0, SLIDER_STEPS)
@@ -234,14 +255,26 @@ class PlayerWindow(QMainWindow):
         self.clock = QLabel("00:00 / --:--")
         self.clock.setObjectName("clock")
         self.clock.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.clock.setMinimumWidth(126)
+        self.clock.setMinimumWidth(118)
         progress_row.addWidget(self.clock)
         controls_layout.addLayout(progress_row)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(10)
+        self.controls_footer = footer
+        self.pause_button = QPushButton("暂停")
+        self.pause_button.setObjectName("play")
+        self.pause_button.setFixedWidth(78)
+        install_glass_button(self.pause_button, variant="primary", radius=13.0)
+        self.pause_button.setEnabled(False)
+        self.pause_button.clicked.connect(lambda: self.player.set_paused(not self.paused))
+        footer.addWidget(self.pause_button)
         self.status = QLabel("等待播放")
         self.status.setObjectName("status")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.status.setWordWrap(True)
-        controls_layout.addWidget(self.status)
+        self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        footer.addWidget(self.status, 1)
+        controls_layout.addLayout(footer)
         layout.addWidget(controls)
         self.setCentralWidget(main)
         self.library.query.setFocus()

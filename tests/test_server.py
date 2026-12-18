@@ -252,6 +252,82 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(ResumeStore(desktop.database).position(address), 0)
         self.assertNotIn("谷雨", [item["name"] for item in self.client.get("/api/home").json()["continue"]])
 
+    def test_online_catalog_order_parameter(self):
+        page = PublicPage()
+        page.feed("""
+            <div class="filter-row-side"><strong>类型:</strong></div>
+            <a class="filter-item" href="/show/1-%E5%89%A7%E6%83%85----4-1.html">剧情</a>
+            <div class="module-box-inner"></div><div class="pagenation-box"></div>
+        """)
+        with patch("keke_online.public_page", return_value=page) as request:
+            ok = self.client.get("/api/online/catalog/movies", params={"order": "4"})
+            bad = self.client.get("/api/online/catalog/shorts", params={"order": "4"})
+        self.assertEqual(ok.status_code, 200, ok.text)
+        self.assertEqual(request.call_args.args[0], BASE_URL + "show/1-----4-1.html")
+        self.assertEqual(bad.status_code, 422)
+
+    def test_online_history_merges_into_home_continue(self):
+        r = self.client.put("/api/online/history", json={
+            "work_id": "207", "name": "在线剧集样片", "poster": "https://example.com/p.jpg",
+            "line_id": "line-1", "episode_label": "第 3 集", "progress_key": "online:207:episode:3",
+            "seconds": 320.0, "duration": 2700.0,
+        })
+        self.assertEqual(r.status_code, 204)
+        home = self.client.get("/api/home").json()
+        entry = next(item for item in home["continue"] if item.get("kind") == "online" and item["work_id"] == "207")
+        self.assertEqual((entry["name"], entry["line_id"], entry["label"], entry["finished"]),
+                         ("在线剧集样片", "line-1", "第 3 集", False))
+
+    def test_persistent_search_history_and_empty_suggest(self):
+        self.assertEqual(self.client.delete("/api/search/history").status_code, 204)
+        self.assertEqual(self.client.post("/api/search/history", json={"query": "庆余年"}).status_code, 204)
+        self.assertEqual(self.client.post("/api/search/history", json={"query": "奥本海默"}).status_code, 204)
+        hist = self.client.get("/api/search/history").json()["items"]
+        self.assertEqual(hist[:2], ["奥本海默", "庆余年"])
+        empty_suggest = self.client.get("/api/search/suggest", params={"q": ""}).json()
+        self.assertEqual(empty_suggest["recent"][:2], ["奥本海默", "庆余年"])
+        self.assertIn("trending", empty_suggest)
+        self.assertEqual(self.client.delete("/api/search/history", params={"q": "奥本海默"}).status_code, 204)
+        self.assertEqual(self.client.get("/api/search/history").json()["items"], ["庆余年"])
+        self.assertEqual(self.client.delete("/api/search/history").status_code, 204)
+        self.assertEqual(self.client.get("/api/search/history").json()["items"], [])
+
+    def test_online_watched_toggle_and_history_management(self):
+        self.assertEqual(self.client.put("/api/online/history", json={
+            "work_id": "309", "name": "测试在线剧", "poster": "https://example.com/a.jpg",
+            "line_id": "1-1", "episode_label": "第1集", "progress_key": "online:309:episode:1",
+            "seconds": 600.0, "duration": 2400.0,
+        }).status_code, 204)
+        hist = self.client.get("/api/history").json()["items"]
+        item = next(x for x in hist if x.get("kind") == "online" and x["work_id"] == "309")
+        self.assertEqual(item["remaining_minutes"], 30)
+        self.assertFalse(item["finished"])
+
+        self.assertEqual(self.client.put("/api/online/episodes/watched", json={
+            "work_id": "309", "progress_key": "online:309:episode:1",
+            "episode_label": "第1集", "watched": True, "duration": 2400.0,
+        }).status_code, 204)
+        hist_after = self.client.get("/api/history").json()["items"]
+        item_after = next(x for x in hist_after if x.get("kind") == "online" and x["work_id"] == "309")
+        self.assertTrue(item_after["finished"])
+
+        self.assertEqual(self.client.delete("/api/online/history/309").status_code, 204)
+        self.assertFalse(any(x.get("work_id") == "309" for x in self.client.get("/api/history").json()["items"]))
+
+    def test_online_enrich_returns_unavailable_without_key(self):
+        with patch.dict(os.environ, {"ATP_TMDB_API_KEY": ""}, clear=False):
+            r = self.client.get("/api/online/titles/1001/enrich", params={"name": "庆余年", "episodes": 10})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"available": False})
+
+    def test_clean_playlist_endpoint_serves_registered_m3u8(self):
+        pid = app.state.services.register_clean_playlist("#EXTM3U\n#EXT-X-ENDLIST\n")
+        r = self.client.get(f"/api/online/clean/{pid}.m3u8")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("mpegurl", r.headers["content-type"])
+        self.assertEqual(r.text, "#EXTM3U\n#EXT-X-ENDLIST\n")
+        self.assertEqual(self.client.get("/api/online/clean/missing-id.m3u8").status_code, 404)
+
     # ---------- 安全边界 ----------
 
     def test_relay_rejects_unsigned_urls(self):
