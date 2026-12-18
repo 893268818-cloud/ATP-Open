@@ -53,7 +53,10 @@ ICON_TMP="$(mktemp -d)"
 trap 'rm -rf "$ICON_TMP"' EXIT
 ICONSET="$ICON_TMP/AppIcon.iconset"
 mkdir -p "$ICONSET"
-SRC_PNG="$ROOT_DIR/server/static/atp.png"
+SRC_PNG="$ROOT_DIR/macOS/AppIcon-1024.png"
+if [ ! -f "$SRC_PNG" ]; then
+  SRC_PNG="$ROOT_DIR/server/static/atp.png"
+fi
 for sz in 16 32 128 256 512; do
   sips -z "$sz" "$sz" "$SRC_PNG" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
   sz2=$((sz * 2))

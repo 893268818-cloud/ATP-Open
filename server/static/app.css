@@ -223,13 +223,14 @@ mark { background: var(--mark); color: var(--text); border-radius: 3px; padding:
   transition: background .22s ease, border-color .22s ease;
 }
 html.mac-immersive .topbar { height: 52px; }
+html.mac-immersive .brand { display: none; }
 html.mac-immersive:not(.mac-fullscreen) .topbar {
-  padding-left: max(92px, calc((100% - 1280px) / 2));
+  padding-left: max(84px, calc((100% - 1280px) / 2));
   padding-right: max(var(--gutter), calc((100% - 1280px) / 2));
 }
 html.mac-immersive main { min-height: calc(100vh - 52px); }
-.brand { flex: 0 0 30px; border-radius: var(--r-sm); }
-.brand img { width: 30px; height: 30px; border-radius: var(--r-sm); }
+.brand { flex: 0 0 30px; }
+.brand img { width: 30px; height: 30px; display: block; }
 .nav-history { display: inline-flex; align-items: center; gap: 2px; flex: none; margin-left: -2px; }
 .nav-hist-btn {
   position: relative; width: 30px; height: 30px; padding: 0; border: 0;
