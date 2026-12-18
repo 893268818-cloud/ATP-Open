@@ -19,7 +19,7 @@ app = BUNDLE(
     icon=str(static / "atp.png"),
     info_plist={
         "CFBundleDisplayName": "ATP",
-        "CFBundleShortVersionString": "1.3.0",
+        "CFBundleShortVersionString": "1.4.0",
         "LSMinimumSystemVersion": "14.0",
         "NSHighResolutionCapable": True,
     },
