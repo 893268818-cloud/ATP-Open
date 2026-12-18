@@ -220,6 +220,10 @@ def online_title(request: Request, work_id: int, name: str = Query(min_length=1,
             "SELECT progress_key, seconds, duration FROM online_history WHERE work_id=?",
             (str(work_id),),
         ).fetchone()
+        favorited = db.execute(
+            "SELECT 1 FROM favorite WHERE fav_key=?",
+            (f"online:{work_id}",),
+        ).fetchone() is not None
     episode_states = []
     for item, pos in zip(episodes, positions):
         keys = (item.progress_key or item.address, *item.previous_addresses)
@@ -247,6 +251,7 @@ def online_title(request: Request, work_id: int, name: str = Query(min_length=1,
         "episodes": [asdict(item) for item in episodes],
         "positions": positions,
         "episode_states": episode_states,
+        "favorited": favorited,
     }
 
 
@@ -409,6 +414,7 @@ def home(request: Request):
         online_rows = db.execute(
             "SELECT * FROM online_history ORDER BY updated_at DESC LIMIT 20"
         ).fetchall()
+        favorite_items = _favorite_items(db, limit=18)
     continuing, seen = [], set()
     for r in rows:
         if r["title_id"] in seen:
@@ -441,6 +447,7 @@ def home(request: Request):
     return {
         "featured": featured,
         "continue": merged_continue,
+        "favorites": favorite_items,
         "recent": everything["items"][:18],
         "genres": rows_by_genre,
         "total": everything["total"],
@@ -464,6 +471,10 @@ def title_detail(request: Request, title_id: int):
                  FROM episode e JOIN source s ON s.id = e.source_id
                 WHERE e.title_id=? ORDER BY e.sort_key, s.name""", (title_id,))]
         progress = _progress_map(db, [e["progress_key"] for e in episodes], services)
+        favorited = db.execute(
+            "SELECT 1 FROM favorite WHERE fav_key=?",
+            (f"local:{title_id}",),
+        ).fetchone() is not None
     resume = None
     latest = 0
     for index, ep in enumerate(episodes):
@@ -486,6 +497,7 @@ def title_detail(request: Request, title_id: int):
         "seasons": seasons,
         "episodes": episodes,
         "resume": resume or ({"episode_id": episodes[0]["id"], "label": episodes[0]["label"]} if episodes else None),
+        "favorited": favorited,
     }
 
 
@@ -810,6 +822,123 @@ def clear_all_history(request: Request):
         db.execute("DELETE FROM online_episode_state")
         if keys:
             services.desktop_progress.reset(keys)
+    return Response(status_code=204)
+
+
+def _favorite_items(db, limit: int = 120) -> list[dict]:
+    rows = db.execute(
+        """SELECT f.*, t.id AS local_exists, t.name AS local_name, t.rating AS local_rating,
+                  t.year AS local_year, t.kind AS local_kind
+             FROM favorite f
+        LEFT JOIN title t ON f.kind = 'local' AND t.id = f.title_id
+            ORDER BY f.created_at DESC
+            LIMIT ?""",
+        (limit,),
+    ).fetchall()
+    items = []
+    for r in rows:
+        if r["kind"] == "local":
+            if r["local_exists"] is None:
+                continue
+            status = r["status"] or " · ".join(
+                str(part) for part in (r["local_year"], "剧集" if r["local_kind"] == "series" else "电影") if part
+            )
+            items.append({
+                "fav_key": r["fav_key"],
+                "kind": "local",
+                "title_id": r["title_id"],
+                "name": r["local_name"] or r["name"],
+                "poster": f"/api/titles/{r['title_id']}/poster",
+                "status": status,
+                "rating": r["local_rating"] if r["local_rating"] is not None else r["rating"],
+                "created_at": r["created_at"],
+            })
+        else:
+            items.append({
+                "fav_key": r["fav_key"],
+                "kind": "online",
+                "work_id": r["work_id"],
+                "name": r["name"],
+                "poster": r["poster"],
+                "status": r["status"],
+                "rating": r["rating"],
+                "line_id": r["line_id"],
+                "created_at": r["created_at"],
+            })
+    return items
+
+
+class FavoriteIn(BaseModel):
+    kind: Literal["online", "local"]
+    work_id: str = Field("", max_length=40)
+    title_id: int | None = Field(None, ge=1)
+    name: str = Field(min_length=1, max_length=240)
+    poster: str = Field("", max_length=1000)
+    status: str = Field("", max_length=120)
+    rating: float | None = Field(None, ge=0, le=10)
+    line_id: str = Field("", max_length=64)
+
+
+@app.get("/api/favorites")
+def list_favorites(request: Request, limit: int = Query(120, ge=1, le=300)):
+    """返回全部收藏影片（在线 + 本地），按收藏时间倒序排列。"""
+    services = svc(request)
+    with services.db.connect() as db:
+        return {"items": _favorite_items(db, limit=limit)}
+
+
+@app.put("/api/favorites")
+def save_favorite(request: Request, body: FavoriteIn):
+    """收藏单部在线或本地影片。"""
+    if body.kind == "online":
+        ref = body.work_id.strip()
+        if not ref:
+            raise HTTPException(422, "缺少在线影片编号")
+        fav_key, work_id, title_id = f"online:{ref}", ref, None
+    else:
+        if not body.title_id:
+            raise HTTPException(422, "缺少本地片目编号")
+        fav_key, work_id, title_id = f"local:{body.title_id}", "", body.title_id
+    rating = body.rating if body.rating is not None and math.isfinite(body.rating) and body.rating > 0 else None
+    now = time.time()
+    services = svc(request)
+    with services.db.write_lock, services.db.connect() as db:
+        if body.kind == "local":
+            _title_row(db, title_id)
+        db.execute(
+            """INSERT INTO favorite
+               (fav_key, kind, work_id, title_id, name, poster, status, rating, line_id, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(fav_key) DO UPDATE SET
+                 name=excluded.name,
+                 poster=CASE WHEN excluded.poster != '' THEN excluded.poster ELSE favorite.poster END,
+                 status=CASE WHEN excluded.status != '' THEN excluded.status ELSE favorite.status END,
+                 rating=COALESCE(excluded.rating, favorite.rating),
+                 line_id=CASE WHEN excluded.line_id != '' THEN excluded.line_id ELSE favorite.line_id END,
+                 created_at=excluded.created_at""",
+            (fav_key, body.kind, work_id, title_id, body.name.strip(), body.poster, body.status, rating, body.line_id, now),
+        )
+    return {"favorited": True, "fav_key": fav_key}
+
+
+@app.delete("/api/favorites/{kind}/{ref}", status_code=204)
+def delete_favorite(request: Request, kind: Literal["online", "local"], ref: str):
+    """取消单部影片收藏。"""
+    ref = ref.strip()
+    if not ref or len(ref) > 40:
+        raise HTTPException(422, "收藏标识无效")
+    services = svc(request)
+    with services.db.write_lock, services.db.connect() as db:
+        db.execute("DELETE FROM favorite WHERE fav_key=?", (f"{kind}:{ref}",))
+    return Response(status_code=204)
+
+
+@app.delete("/api/favorites", status_code=204)
+def clear_all_favorites(request: Request):
+    """清空全部收藏影片。"""
+    services = svc(request)
+    with services.db.write_lock, services.db.connect() as db:
+        db.execute("DELETE FROM favorite")
     return Response(status_code=204)
 
 

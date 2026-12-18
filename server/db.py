@@ -112,6 +112,22 @@ MIGRATIONS = [
     );
     CREATE INDEX IF NOT EXISTS online_episode_work ON online_episode_state(work_id, updated_at DESC);
     """,
+    # v4
+    """
+    CREATE TABLE IF NOT EXISTS favorite (
+        fav_key     TEXT PRIMARY KEY,
+        kind        TEXT NOT NULL CHECK (kind IN ('online', 'local')),
+        work_id     TEXT NOT NULL DEFAULT '',
+        title_id    INTEGER,
+        name        TEXT NOT NULL,
+        poster      TEXT NOT NULL DEFAULT '',
+        status      TEXT NOT NULL DEFAULT '',
+        rating      REAL,
+        line_id     TEXT NOT NULL DEFAULT '',
+        created_at  REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS favorite_recent ON favorite(created_at DESC);
+    """,
 ]
 
 

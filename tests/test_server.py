@@ -314,6 +314,65 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/online/history/309").status_code, 204)
         self.assertFalse(any(x.get("work_id") == "309" for x in self.client.get("/api/history").json()["items"]))
 
+    def test_favorites_online_and_local_crud(self):
+        from keke_online import OnlineDetails, OnlineLine, OnlineTitle
+        from media_catalog import MediaItem
+
+        # 初始无收藏
+        self.assertEqual(self.client.get("/api/favorites").json()["items"], [])
+        self.assertEqual(self.client.get("/api/home").json()["favorites"], [])
+
+        # 收藏在线影片 + 校验详情页 favorited 与首页 favorites
+        fake_details = OnlineDetails(
+            title=OnlineTitle(id="808", name="沙丘2", poster="https://img.example/dune2.jpg", status="HD中字"),
+            lines=(
+                OnlineLine(
+                    id="1-1", name="4K",
+                    episodes=(MediaItem("沙丘2", "HD中字", "https://www.kkys20.com/play/808-1-1.html", "在线", "online-episode"),),
+                ),
+            ),
+        )
+        with patch("server.main.online_details", return_value=fake_details):
+            self.assertFalse(self.client.get("/api/online/titles/808", params={"name": "沙丘2"}).json()["favorited"])
+
+        put_online = self.client.put("/api/favorites", json={
+            "kind": "online", "work_id": "808", "name": "沙丘2",
+            "poster": "https://img.example/dune2.jpg", "status": "HD中字", "rating": 8.4, "line_id": "1-1",
+        })
+        self.assertEqual(put_online.status_code, 200)
+        self.assertTrue(put_online.json()["favorited"])
+
+        with patch("server.main.online_details", return_value=fake_details):
+            self.assertTrue(self.client.get("/api/online/titles/808", params={"name": "沙丘2"}).json()["favorited"])
+
+        # 收藏本地片目 + 校验 /api/titles/{id} favorited
+        local_id = self.client.get("/api/home").json()["recent"][0]["id"]
+        self.assertFalse(self.client.get(f"/api/titles/{local_id}").json()["favorited"])
+        put_local = self.client.put("/api/favorites", json={
+            "kind": "local", "title_id": local_id, "name": "本地片测试",
+        })
+        self.assertEqual(put_local.status_code, 200)
+        self.assertTrue(self.client.get(f"/api/titles/{local_id}").json()["favorited"])
+
+        favs = self.client.get("/api/favorites").json()["items"]
+        self.assertEqual(len(favs), 2)
+        self.assertEqual({item["fav_key"] for item in favs}, {"online:808", f"local:{local_id}"})
+        home_favs = self.client.get("/api/home").json()["favorites"]
+        self.assertEqual(len(home_favs), 2)
+
+        # 非法参数校验
+        self.assertEqual(self.client.put("/api/favorites", json={"kind": "online", "name": "缺编号"}).status_code, 422)
+        self.assertEqual(self.client.put("/api/favorites", json={"kind": "local", "name": "缺片目"}).status_code, 422)
+
+        # 单独取消与清空
+        self.assertEqual(self.client.delete("/api/favorites/online/808").status_code, 204)
+        with patch("server.main.online_details", return_value=fake_details):
+            self.assertFalse(self.client.get("/api/online/titles/808", params={"name": "沙丘2"}).json()["favorited"])
+        self.assertEqual(len(self.client.get("/api/favorites").json()["items"]), 1)
+
+        self.assertEqual(self.client.delete("/api/favorites").status_code, 204)
+        self.assertEqual(self.client.get("/api/favorites").json()["items"], [])
+
     def test_online_enrich_returns_unavailable_without_key(self):
         with patch.dict(os.environ, {"ATP_TMDB_API_KEY": ""}, clear=False):
             r = self.client.get("/api/online/titles/1001/enrich", params={"name": "庆余年", "episodes": 10})

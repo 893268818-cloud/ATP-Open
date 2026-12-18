@@ -62,6 +62,7 @@ const ICON_CLOCK = "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 2a8 8 0 1 1 0 16 
 const ICON_TREND = "M13.5 3.2c.4 2.5-.6 4.4-2.2 5.9-1.4 1.3-2.3 2.7-2.3 4.6a4.5 4.5 0 0 0 9 0c0-3.4-1.8-6.7-4.5-10.5Zm-1 14.3a2.2 2.2 0 0 1-2.2-2.2c0-1.1.7-2 1.8-2.9.9.9 1.6 2 1.6 3.1 0 1.1-.5 2-1.2 2Z";
 const ICON_CLOSE = "M4.2 3.2 8 7l3.8-3.8 1 1L9 8l3.8 3.8-1 1L8 9l-3.8 3.8-1-1L7 8 3.2 4.2l1-1Z";
 const ICON_HISTORY = "M12 3a9 9 0 1 1-7.79 4.5H2.5V5.5h5v5H5.66A7 7 0 1 0 12 5a6.97 6.97 0 0 0-4.46 1.62L6.1 5.18A8.96 8.96 0 0 1 12 3Zm-1 5h2v4.4l3.1 1.85-1 1.72L11 13.5V8Z";
+const ICON_BOOKMARK_GLYPH = "M6.5 4h11A1.5 1.5 0 0 1 19 5.5v15l-7-4.3-7 4.3v-15A1.5 1.5 0 0 1 6.5 4Zm0 1.8v11.55l5.5-3.38 5.5 3.38V5.8h-11Z";
 const ICON_CHEVRON_LEFT = "M10 3.5 5.5 8 10 12.5";
 const ICON_CHEVRON_RIGHT = "M6 3.5 10.5 8 6 12.5";
 const ICON_ARROW_LEFT = "M12.5 8H3.5M7.5 4 3.5 8l4 4";
@@ -71,14 +72,22 @@ const ICON_WATCH_EYE = [
   ["circle", { cx: 12, cy: 12, r: 3.1 }],
   ["circle", { cx: 12, cy: 12, r: 1.05, fill: "currentColor", stroke: "none" }],
 ];
-const ICON_WATCHED_RING = [
-  ["path", { d: "M20.08 10.57A8.2 8.2 0 1 1 17.05 5.54" }],
-  ["path", { d: "M8.6 12.1 11.45 14.95 20.1 6.1" }],
+const ICON_WATCHED_EYE = [
+  ["path", { d: "M11.4 17c-3.8 0-6.9-2.1-9-6 2.1-3.9 5.3-6 9.1-6s7 2.1 9.1 6" }],
+  ["circle", { cx: 11.5, cy: 11, r: 2.9 }],
+  ["circle", { cx: 11.5, cy: 11, r: 1, fill: "currentColor", stroke: "none" }],
+  ["path", { d: "M14.5 16.9 16.8 19.2 21.7 14.2" }],
 ];
 const ICON_SOURCE_LINK = [
-  ["path", { d: "M13 4.75H7.75A3 3 0 0 0 4.75 7.75v8.5a3 3 0 0 0 3 3h8.5a3 3 0 0 0 3-3V11" }],
-  ["path", { d: "M14.75 4.75h4.5v4.5" }],
-  ["path", { d: "M11.25 12.75 19.25 4.75" }],
+  ["path", { d: "M11.25 6.25H6.5a2.75 2.75 0 0 0-2.75 2.75v8.5A2.75 2.75 0 0 0 6.5 20.25H15a2.75 2.75 0 0 0 2.75-2.75v-4.75" }],
+  ["path", { d: "M14.5 3.75h5.75V9.5" }],
+  ["path", { d: "M10.5 13.5 20.25 3.75" }],
+];
+const ICON_BOOKMARK = [
+  ["path", { d: "M6.5 4.25h11a1.5 1.5 0 0 1 1.5 1.5v14.2l-7-4.35-7 4.35V5.75a1.5 1.5 0 0 1 1.5-1.5Z" }],
+];
+const ICON_BOOKMARK_FILLED = [
+  ["path", { d: "M6.5 4.25h11a1.5 1.5 0 0 1 1.5 1.5v14.2l-7-4.35-7 4.35V5.75a1.5 1.5 0 0 1 1.5-1.5Z", fill: "currentColor" }],
 ];
 const ICON_FILM = "M3 5.5A1.5 1.5 0 0 1 4.5 4h15A1.5 1.5 0 0 1 21 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-13ZM7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4";
 
@@ -860,13 +869,53 @@ const search = {
 async function renderHome() {
   const heroSlot = h("div", { class: "discover-home" });
   const continueSlot = h("div", { class: "home-continue" });
+  const favoritesSlot = h("div", { class: "home-favorites" });
   const shelvesSlot = h("div", { class: "discover-shelves" });
   const librarySlot = h("div", { class: "home-library" });
-  view.replaceChildren(h("div", { class: "discover-layout" }, heroSlot, continueSlot, shelvesSlot, librarySlot));
+  view.replaceChildren(h("div", { class: "discover-layout" }, heroSlot, continueSlot, favoritesSlot, shelvesSlot, librarySlot));
   await Promise.all([
     loadHomeRecommendations(heroSlot, shelvesSlot),
-    renderHomeLibrary(continueSlot, librarySlot),
+    renderHomeLibrary(continueSlot, favoritesSlot, librarySlot),
   ]);
+}
+
+function syncFavoriteCache(kind, ref, favorited) {
+  const idStr = String(ref);
+  if (kind === "online") {
+    for (const [key, entry] of onlineTitleCache) {
+      if (key.startsWith(`${idStr}::`) && entry?.data) entry.data.favorited = favorited;
+    }
+  } else {
+    const cached = titleCache.get(Number(ref));
+    if (cached) cached.favorited = favorited;
+  }
+}
+
+async function toggleFavoriteItem(payload, currentlyFavorited) {
+  const ref = payload.kind === "online" ? payload.work_id : payload.title_id;
+  if (currentlyFavorited) {
+    await api(`/api/favorites/${payload.kind}/${encodeURIComponent(String(ref))}`, { method: "DELETE" });
+    syncFavoriteCache(payload.kind, ref, false);
+    return false;
+  }
+  await api("/api/favorites", { method: "PUT", body: payload });
+  syncFavoriteCache(payload.kind, ref, true);
+  return true;
+}
+
+function favoriteShelfCard(item, from = "home") {
+  const isOnline = item.kind === "online";
+  const onlineRef = isOnline
+    ? { id: item.work_id, name: item.name, poster: item.poster, status: item.status, rating: item.rating }
+    : null;
+  const href = isOnline
+    ? onlinePath(onlineRef, { from, line: item.line_id })
+    : `#/title/${item.title_id}`;
+  const card = h("a", { class: "recommendation-card", href, title: item.name },
+    onlineArt(item, "lazy", true, true),
+    h("div", { class: "recommendation-name" }, item.name),
+    item.status ? h("div", { class: "recommendation-status muted" }, item.status) : null);
+  return isOnline ? bindOnlinePrefetch(card, onlineRef, item.line_id || "") : card;
 }
 
 function continueWatchingCard(c) {
@@ -897,19 +946,43 @@ function continueWatchingCard(c) {
     h("a", { class: "cw-detail-link", href: detailHref, title: `查看 ${c.name} 详情` }, "详情"));
 }
 
-async function renderHomeLibrary(continueSlot, librarySlot) {
+async function renderHomeLibrary(continueSlot, favoritesSlot, librarySlot) {
   const [data, terms] = await Promise.all([
     api("/api/home").catch(() => null),
     recent.load(),
   ]);
   if (!librarySlot.isConnected) return;
   if (data?.continue?.length) {
+    const cwRail = h("div", { class: "rail cw" }, data.continue.map(continueWatchingCard));
+    const cwWrap = h("div", { class: "rail-wrap" }, cwRail);
+    bindHScrollFade(cwRail, cwWrap);
     continueSlot.replaceChildren(
       h("section", { class: "row" },
         h("h2", {}, "继续观看", h("a", { href: "#/history" }, h("span", {}, "全部记录"), strokeIcon(ICON_CHEVRON_RIGHT, "ui-icon chevron-inline"))),
-        h("div", { class: "rail cw" }, data.continue.map(continueWatchingCard))));
+        cwWrap));
   } else {
     continueSlot.replaceChildren();
+  }
+  if (data?.favorites?.length) {
+    const posters = h("div", { class: "recommendation-list", "aria-label": "我的收藏" },
+      data.favorites.map((item) => favoriteShelfCard(item, "home")));
+    const viewport = h("div", { class: "shelf-viewport" }, posters);
+    const shift = (direction) => posters.scrollBy({ left: direction * Math.max(160, posters.clientWidth - 160), behavior: "smooth" });
+    const previous = h("button", { type: "button", class: "shelf-arrow", "aria-label": "我的收藏上一组", disabled: true,
+      onclick: () => shift(-1) }, strokeIcon(ICON_CHEVRON_LEFT));
+    const next = h("button", { type: "button", class: "shelf-arrow", "aria-label": "我的收藏下一组", onclick: () => shift(1) },
+      strokeIcon(ICON_CHEVRON_RIGHT));
+    const controls = h("div", { class: "shelf-controls" }, previous, next);
+    bindHScrollFade(posters, viewport, { controls, previous, next });
+    favoritesSlot.replaceChildren(
+      h("section", { class: "recommendation-shelf" },
+        h("header", { class: "shelf-heading" },
+          h("h2", {}, "我的收藏"),
+          h("a", { href: "#/favorites" }, h("span", {}, "全部收藏"), strokeIcon(ICON_CHEVRON_RIGHT, "ui-icon chevron-inline")),
+          controls),
+        viewport));
+  } else {
+    favoritesSlot.replaceChildren();
   }
   const blocks = [];
   if (data?.recent?.length) blocks.push(rail("本地片库 · 最近添加", data.recent, "#/search?sort=added"));
@@ -985,12 +1058,12 @@ function movieSpotlight(items) {
       ambient.appendChild(poster);
     }
     const mountBackdrop = (url) => {
-      if (!url || signal.aborted || !ambient.isConnected) return;
+      if (!url || signal.aborted || ambient.parentNode !== stage) return;
       const backdrop = h("img", {
         class: "spotlight-ambient-backdrop", src: url, alt: "", decoding: "async", referrerPolicy: "no-referrer",
       });
       const reveal = () => {
-        if (signal.aborted || !backdrop.isConnected) return;
+        if (signal.aborted || backdrop.parentNode !== ambient) return;
         backdrop.classList.add("loaded");
         ambient.classList.add("has-backdrop");
       };
@@ -1019,7 +1092,7 @@ function movieSpotlight(items) {
       mountBackdrop(cachedEnrich.backdrop);
     } else {
       fetchOnlineEnrichData(item.id, item.name, item.tags || [], 1).then((enrich) => {
-        if (enrich?.available && enrich.backdrop) mountBackdrop(enrich.backdrop);
+        if (enrich?.available && enrich.backdrop && stage.isConnected) mountBackdrop(enrich.backdrop);
       });
     }
     if (!item.overview) {
@@ -1050,6 +1123,26 @@ const shelfResize = new ResizeObserver((entries) => {
   for (const { target } of entries) shelfScrollControls.get(target)?.();
 });
 
+function bindHScrollFade(scroller, host, { controls, previous, next } = {}) {
+  host.classList.add("hscroll-fade");
+  function sync() {
+    const overflow = scroller.scrollWidth - scroller.clientWidth;
+    const hasOverflow = overflow >= 2;
+    const left = hasOverflow && scroller.scrollLeft >= 2;
+    const right = hasOverflow && scroller.scrollLeft < overflow - 2;
+    host.dataset.overflowLeft = String(left);
+    host.dataset.overflowRight = String(right);
+    if (controls) controls.hidden = !hasOverflow;
+    if (previous) previous.disabled = !left;
+    if (next) next.disabled = !right;
+  }
+  scroller.addEventListener("scroll", sync, { passive: true });
+  shelfScrollControls.set(scroller, sync);
+  shelfResize.observe(scroller);
+  requestAnimationFrame(sync);
+  return sync;
+}
+
 function onlinePosterCard(item, from, back) {
   const card = h("a", { class: "recommendation-card", href: onlinePath(item, { from, back }), title: item.name },
     onlineArt(item, "lazy", true, true), h("div", { class: "recommendation-name" }, item.name),
@@ -1067,16 +1160,7 @@ function recommendationShelf(label, items, from, category) {
   const next = h("button", { type: "button", class: "shelf-arrow", "aria-label": `${label}下一组`, onclick: () => shift(1) },
     strokeIcon(ICON_CHEVRON_RIGHT));
   const controls = h("div", { class: "shelf-controls" }, previous, next);
-  function syncControls() {
-    const overflow = posters.scrollWidth - posters.clientWidth;
-    controls.hidden = overflow < 2;
-    previous.disabled = posters.scrollLeft < 2;
-    next.disabled = posters.scrollLeft >= overflow - 2;
-    viewport.dataset.overflowRight = String(overflow >= 2 && posters.scrollLeft < overflow - 2);
-  }
-  posters.addEventListener("scroll", syncControls, { passive: true });
-  shelfScrollControls.set(posters, syncControls);
-  shelfResize.observe(posters);
+  bindHScrollFade(posters, viewport, { controls, previous, next });
   return h("section", { class: "recommendation-shelf" },
     h("header", { class: "shelf-heading" }, h("h2", {}, label),
       category ? h("a", { href: `#/browse/${category}` },
@@ -1185,9 +1269,12 @@ async function renderBrowse(category, params) {
 }
 
 function rail(title, items, more) {
+  const scroller = h("div", { class: "rail" }, items.map((i) => posterCard(i)));
+  const wrap = h("div", { class: "rail-wrap" }, scroller);
+  bindHScrollFade(scroller, wrap);
   return h("section", { class: "row" },
     h("h2", {}, title, more ? h("a", { href: more }, h("span", {}, "全部"), strokeIcon(ICON_CHEVRON_RIGHT, "ui-icon chevron-inline")) : null),
-    h("div", { class: "rail" }, items.map((i) => posterCard(i))));
+    wrap);
 }
 
 async function renderSearch(params) {
@@ -1423,6 +1510,7 @@ async function renderOnlineTitle(id, params) {
   const returnPath = params.get("back");
   const fromCategory = Object.hasOwn(browseCategories, from);
   const back = from === "home" ? ["返回首页", "#/"]
+    : from === "favorites" ? ["返回我的收藏", "#/favorites"]
     : from === "history" ? ["返回观看记录", "#/history"]
     : fromCategory ? [`返回${browseCategories[from]}`, returnPath?.startsWith(`#/browse/${from}?`) ? returnPath : `#/browse/${from}`]
     : ["返回搜索", returnPath?.startsWith("#/search?") ? returnPath : `#/search?${new URLSearchParams({ q })}`];
@@ -1642,6 +1730,43 @@ function renderOnlineEpisodes(content, title, selectLine, enriched, uiState, opt
     "aria-label": "打开来源网页",
   }, makeIcon(ICON_SOURCE_LINK));
   const sourceTextLink = h("a", { class: "ghost", href: title.source_url, rel: "noopener noreferrer" }, "打开来源网页");
+  const favTip = h("span", { class: "cinema-tip", role: "tooltip" }, title.favorited ? "已收藏（点击取消）" : "收藏");
+  const favBtn = h("button", {
+    type: "button", class: "ghost cinema-icon-btn fav-toggle-btn",
+    "aria-pressed": String(Boolean(title.favorited)),
+    "aria-label": title.favorited ? "已收藏（点击取消）" : "收藏",
+  });
+  function syncFavoriteBtn() {
+    const saved = Boolean(title.favorited);
+    const label = saved ? "已收藏（点击取消）" : "收藏";
+    favBtn.setAttribute("aria-pressed", String(saved));
+    favBtn.setAttribute("aria-label", label);
+    favTip.textContent = label;
+    favBtn.replaceChildren(makeIcon(saved ? ICON_BOOKMARK_FILLED : ICON_BOOKMARK));
+  }
+  syncFavoriteBtn();
+  favBtn.addEventListener("click", async () => {
+    const rating = (Number.isFinite(title.rating) && title.rating > 0) ? title.rating : (enriched?.rating || null);
+    const status = title.status || (episodes.length > 1 ? `共 ${episodes.length} 集` : (episodes[0]?.episode || ""));
+    favBtn.disabled = true;
+    try {
+      title.favorited = await toggleFavoriteItem({
+        kind: "online",
+        work_id: String(title.id),
+        name: title.name,
+        poster: title.poster || "",
+        status,
+        rating,
+        line_id: title.line_id || "",
+      }, Boolean(title.favorited));
+      syncFavoriteBtn();
+      showToast(title.favorited ? "已加入收藏" : "已取消收藏");
+    } catch (error) {
+      showToast(error.message || "更新收藏失败", true);
+    } finally {
+      favBtn.disabled = false;
+    }
+  });
   const wrapTip = (control, tipEl) => h("span", { class: "cinema-tip-wrap" }, control, tipEl);
 
   const formattedCast = title.cast ? title.cast.replaceAll(",", "、") : "";
@@ -1706,7 +1831,7 @@ function renderOnlineEpisodes(content, title, selectLine, enriched, uiState, opt
       watchBtn.setAttribute("aria-pressed", String(watched));
       watchBtn.setAttribute("aria-label", label);
       watchTip.textContent = label;
-      watchBtn.replaceChildren(makeIcon(watched ? ICON_WATCHED_RING : ICON_WATCH_EYE));
+      watchBtn.replaceChildren(makeIcon(watched ? ICON_WATCHED_EYE : ICON_WATCH_EYE));
     }
     if (downloadPicker) downloadPicker.value = String(index);
   }
@@ -1751,9 +1876,11 @@ function renderOnlineEpisodes(content, title, selectLine, enriched, uiState, opt
           playBtn,
           wrapTip(watchBtn, watchTip),
           downloadPicker ? null : downloadButton,
-          wrapTip(sourceIconBtn, h("span", { class: "cinema-tip", role: "tooltip" }, "打开来源网页")))
+          wrapTip(sourceIconBtn, h("span", { class: "cinema-tip", role: "tooltip" }, "打开来源网页")),
+          wrapTip(favBtn, favTip))
           : h("div", { class: "online-unavailable" },
-            h("p", { class: "muted", role: "status" }, "当前片源暂无可播放剧集。"), sourceTextLink)),
+            h("p", { class: "muted", role: "status" }, "当前片源暂无可播放剧集。"),
+            h("div", { class: "cinema-actions" }, sourceTextLink, wrapTip(favBtn, favTip)))),
       showSidePoster ? h("div", { class: "cinema-poster-slot" }, onlineArt(title, "eager", true, true)) : null),
   );
 
@@ -1782,15 +1909,18 @@ function renderOnlineEpisodes(content, title, selectLine, enriched, uiState, opt
         h("div", { class: "cast-name" }, member.name),
         member.role ? h("div", { class: "cast-role" }, member.role) : null);
     }));
-    const prev = h("button", { type: "button", class: "shelf-arrow", "aria-label": "演职员上一组",
+    const prev = h("button", { type: "button", class: "shelf-arrow", "aria-label": "演职员上一组", disabled: true,
       onclick: () => strip.scrollBy({ left: -Math.max(240, strip.clientWidth - 160), behavior: "smooth" }) },
       strokeIcon(ICON_CHEVRON_LEFT));
     const next = h("button", { type: "button", class: "shelf-arrow", "aria-label": "演职员下一组",
       onclick: () => strip.scrollBy({ left: Math.max(240, strip.clientWidth - 160), behavior: "smooth" }) },
       strokeIcon(ICON_CHEVRON_RIGHT));
+    const controls = h("div", { class: "shelf-controls" }, prev, next);
+    const wrap = h("div", { class: "cast-strip-wrap" }, strip);
+    bindHScrollFade(strip, wrap, { controls, previous: prev, next });
     return h("section", { class: "cast-section" },
-      h("header", {}, h("h2", {}, "演职员"), h("div", { class: "shelf-controls" }, prev, next)),
-      strip);
+      h("header", {}, h("h2", {}, "演职员"), controls),
+      wrap);
   })() : null;
 
   if (!episodes.length) {
@@ -1882,10 +2012,11 @@ function renderOnlineEpisodes(content, title, selectLine, enriched, uiState, opt
     });
     const strip = h("div", { class: "still-strip" }, ...cards);
     const shift = (dir) => strip.scrollBy({ left: dir * Math.max(292, strip.clientWidth - 200), behavior: "smooth" });
-    const prev = h("button", { type: "button", class: "shelf-arrow", "aria-label": "选集上一组", onclick: () => shift(-1) }, strokeIcon(ICON_CHEVRON_LEFT));
+    const prev = h("button", { type: "button", class: "shelf-arrow", "aria-label": "选集上一组", disabled: true, onclick: () => shift(-1) }, strokeIcon(ICON_CHEVRON_LEFT));
     const next = h("button", { type: "button", class: "shelf-arrow", "aria-label": "选集下一组", onclick: () => shift(1) }, strokeIcon(ICON_CHEVRON_RIGHT));
     stripControls = h("div", { class: "shelf-controls" }, prev, next);
     episodesBody = h("div", { class: "still-strip-wrap" }, strip);
+    bindHScrollFade(strip, episodesBody, { controls: stripControls, previous: prev, next });
   } else {
     const grid = h("div", { class: "ep-grid" });
     filterInput = episodes.length > 10 ? h("input", {
@@ -2040,9 +2171,8 @@ async function renderHistory() {
   }
 
   const inProgress = items.filter((item) => item.seconds > 0 && !item.finished);
-  const inProgressSection = inProgress.length ? h("section", { class: "row" },
-    h("h2", {}, "正在观看"),
-    h("div", { class: "history-cw-rail" }, inProgress.map((item) => {
+  const inProgressSection = inProgress.length ? (() => {
+    const historyRail = h("div", { class: "history-cw-rail" }, inProgress.map((item) => {
       const isOnline = item.kind === "online";
       const onlineRef = isOnline ? { id: item.work_id, name: item.name, poster: item.poster, status: item.label } : null;
       const href = isOnline
@@ -2067,7 +2197,11 @@ async function renderHistory() {
         h("div", { class: "history-card-sub" }, `${item.label ? item.label + " · " : ""}继续 ${clock(item.seconds)}`));
       if (isOnline) bindOnlinePrefetch(linkEl, onlineRef, item.line_id || "");
       return h("div", { class: "history-cw-card" }, linkEl, removeBtn);
-    }))) : null;
+    }));
+    const wrap = h("div", { class: "rail-wrap" }, historyRail);
+    bindHScrollFade(historyRail, wrap);
+    return h("section", { class: "row" }, h("h2", {}, "正在观看"), wrap);
+  })() : null;
 
   const allSection = h("section", { class: "row" },
     inProgress.length ? h("h2", {}, "全部历史") : null,
@@ -2097,6 +2231,105 @@ async function renderHistory() {
     })));
 
   replaceRenderedChildren(layout, head, inProgressSection, allSection);
+}
+
+async function renderFavorites() {
+  document.title = "我的收藏 · ATP";
+  const layout = h("div", { class: "history-layout" }, posterSkeletonGrid(10));
+  view.replaceChildren(layout);
+  const data = await api("/api/favorites");
+  if (!layout.isConnected) return;
+  const items = data.items || [];
+
+  const clearSlot = h("span", { class: "inline-confirm" });
+  let revertTimer = 0;
+  function renderClearButton(confirming = false) {
+    clearTimeout(revertTimer);
+    if (!items.length) { clearSlot.replaceChildren(); return; }
+    if (!confirming) {
+      clearSlot.replaceChildren(h("button", {
+        type: "button", class: "ghost", onclick: () => renderClearButton(true),
+      }, "清空收藏"));
+      return;
+    }
+    clearSlot.replaceChildren(
+      h("button", {
+        type: "button", class: "danger-btn", onclick: async (e) => {
+          clearTimeout(revertTimer);
+          e.currentTarget.disabled = true;
+          try {
+            await api("/api/favorites", { method: "DELETE" });
+            for (const item of items) syncFavoriteCache(item.kind, item.kind === "online" ? item.work_id : item.title_id, false);
+            showToast("已清空全部收藏。");
+            route(false);
+          } catch (error) {
+            showToast(error.message || "清空失败，请重试", true);
+            renderClearButton(false);
+          }
+        },
+      }, "确认清空全部"),
+      h("button", { type: "button", class: "ghost", onclick: () => renderClearButton(false) }, "取消"));
+    revertTimer = setTimeout(() => { if (clearSlot.isConnected) renderClearButton(false); }, 5000);
+  }
+  renderClearButton(false);
+
+  const head = h("header", { class: "history-head" },
+    h("h1", {}, "我的收藏"),
+    items.length ? h("span", { class: "history-count-pill" }, `共 ${items.length} 部`) : null,
+    h("div", { class: "history-head-actions" }, clearSlot));
+
+  if (!items.length) {
+    layout.replaceChildren(head,
+      h("div", { class: "empty-state" },
+        svgIcon(ICON_BOOKMARK_GLYPH),
+        h("p", {}, "还没有收藏影片，在详情页点击书签图标即可收藏想看的内容。"),
+        h("a", { class: "primary", href: "#/" }, "去首页逛逛")));
+    return;
+  }
+
+  async function removeFavorite(item, btn) {
+    btn.disabled = true;
+    try {
+      const ref = item.kind === "online" ? item.work_id : item.title_id;
+      await api(`/api/favorites/${item.kind}/${encodeURIComponent(String(ref))}`, { method: "DELETE" });
+      syncFavoriteCache(item.kind, ref, false);
+      showToast(`已取消收藏「${item.name}」`);
+      route(false);
+    } catch (error) {
+      btn.disabled = false;
+      showToast(error.message || "取消收藏失败，请重试", true);
+    }
+  }
+
+  const gridSection = h("section", { class: "row" },
+    h("div", { class: "history-grid" }, items.map((item) => {
+      const isOnline = item.kind === "online";
+      const onlineRef = isOnline
+        ? { id: item.work_id, name: item.name, poster: item.poster, status: item.status, rating: item.rating }
+        : null;
+      const href = isOnline
+        ? onlinePath(onlineRef, { from: "favorites", line: item.line_id })
+        : `#/title/${item.title_id}`;
+      const removeBtn = h("button", {
+        type: "button", class: "history-remove-btn", "aria-label": `取消收藏 ${item.name}`, title: "取消收藏",
+        onclick: (e) => { e.preventDefault(); e.stopPropagation(); removeFavorite(item, e.currentTarget); },
+      }, svgIcon(ICON_CLOSE, "0 0 16 16"));
+      const subBits = [item.status, formatWatchTime(item.created_at) ? `收藏于 ${formatWatchTime(item.created_at)}` : ""].filter(Boolean);
+      const linkEl = h("a", { href },
+        h("div", { class: "history-poster-frame" },
+          item.poster ? h("img", { src: item.poster, alt: "", loading: "lazy", onerror: (e) => { e.currentTarget.hidden = true; } }) : null,
+          h("div", { class: "history-poster-scrim", "aria-hidden": "true" }),
+          h("span", { class: "cw-kind" }, isOnline ? "在线" : "本地"),
+          Number.isFinite(item.rating) && item.rating > 0
+            ? h("span", { class: "history-ep-pill" }, starIcon(), h("span", {}, item.rating.toFixed(1)))
+            : null),
+        h("div", { class: "history-card-title" }, item.name),
+        subBits.length ? h("div", { class: "history-card-sub" }, subBits.join(" · ")) : null);
+      if (isOnline) bindOnlinePrefetch(linkEl, onlineRef, item.line_id || "");
+      return h("div", { class: "history-poster-card" }, linkEl, removeBtn);
+    })));
+
+  replaceRenderedChildren(layout, head, gridSection);
 }
 
 async function renderTitle(id) {
@@ -2189,6 +2422,35 @@ async function renderTitle(id) {
   renderClearAction(false);
 
   const backLink = makeBackLink(null, "返回");
+  const localFavBtn = h("button", {
+    type: "button", class: "ghost local-fav-btn",
+    "aria-pressed": String(Boolean(d.favorited)),
+  });
+  function syncLocalFavBtn() {
+    const saved = Boolean(d.favorited);
+    localFavBtn.setAttribute("aria-pressed", String(saved));
+    localFavBtn.replaceChildren(makeIcon(saved ? ICON_BOOKMARK_FILLED : ICON_BOOKMARK), h("span", {}, saved ? "已收藏" : "收藏"));
+  }
+  syncLocalFavBtn();
+  localFavBtn.addEventListener("click", async () => {
+    localFavBtn.disabled = true;
+    try {
+      d.favorited = await toggleFavoriteItem({
+        kind: "local",
+        title_id: d.id,
+        name: d.name,
+        poster: d.poster || "",
+        status: [d.year, kindName(d.kind)].filter(Boolean).join(" · "),
+        rating: d.rating || null,
+      }, Boolean(d.favorited));
+      syncLocalFavBtn();
+      showToast(d.favorited ? "已加入收藏" : "已取消收藏");
+    } catch (error) {
+      showToast(error.message || "更新收藏失败", true);
+    } finally {
+      localFavBtn.disabled = false;
+    }
+  });
 
   view.replaceChildren(h("article", { class: "local-title-layout" },
     backLink,
@@ -2210,6 +2472,7 @@ async function renderTitle(id) {
           h("div", { class: "cta" },
             d.resume ? h("button", { type: "button", class: "primary", onclick: () => openPlayer(d.resume.episode_id) },
               `${started ? "继续播放" : "立即播放"}${d.resume.label ? " " + d.resume.label : ""}`) : null,
+            localFavBtn,
             started ? clearSlot : null),
           clearStatus))),
     d.kind === "series" ? h("section", { class: "episodes" },
@@ -2428,6 +2691,7 @@ async function route(moveFocus = !initialRoute) {
   document.querySelectorAll("[data-nav]").forEach((a) => {
     const nav = a.dataset.nav;
     const on = (nav === "home" && !parts.length) || nav === activeCategory ||
+      (nav === "favorites" && parts[0] === "favorites") ||
       (nav === "history" && parts[0] === "history") ||
       (nav === "sources" && parts[0] === "sources") ||
       (parts[0] === "search" && !params.get("q") &&
@@ -2447,6 +2711,7 @@ async function route(moveFocus = !initialRoute) {
     if (!parts.length) await renderHome();
     else if (parts[0] === "browse" && Object.hasOwn(browseCategories, parts[1])) await renderBrowse(parts[1], params);
     else if (parts[0] === "search") await renderSearch(params);
+    else if (parts[0] === "favorites") await renderFavorites();
     else if (parts[0] === "history") await renderHistory();
     else if (parts[0] === "title") await renderTitle(Number(parts[1]));
     else if (parts[0] === "online") await renderOnlineTitle(Number(parts[1]), params);
@@ -2510,7 +2775,7 @@ function initTopbarChrome() {
   });
 
   /* 液态玻璃交互光斑随指针微动（Apple Liquid Glass 镜面追光） */
-  const glassSel = ".primary, .ghost, .danger-btn, .play-primary-btn, .watch-toggle-btn, .online-back, .spotlight-pick, .shelf-arrow, .ep, .lg-select, .nav a, .icon-link";
+  const glassSel = ".primary, .ghost, .danger-btn, .play-primary-btn, .watch-toggle-btn, .fav-toggle-btn, .online-back, .spotlight-pick, .shelf-arrow, .ep, .lg-select, .nav a, .icon-link";
   document.addEventListener("pointermove", (e) => {
     const el = e.target?.closest?.(glassSel);
     if (!el) return;

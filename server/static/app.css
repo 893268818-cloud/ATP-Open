@@ -77,7 +77,7 @@
     .cw-kind, .cw-detail-link, .corner.rating, .badge, .cert-badge,
     .hover-card, .toast, .source, .help, .skeleton, .skeleton-poster, .skeleton-line,
     .cinema-shimmer, .cinema-sk-cta, .cinema-sk-icon, .cinema-sk-pill, .cinema-sk-line,
-    .ep-view-toggle, .play-primary-btn, .watch-toggle-btn, .cinema-icon-btn, .cinema-tip
+    .ep-view-toggle, .play-primary-btn, .watch-toggle-btn, .fav-toggle-btn, .cinema-icon-btn, .cinema-tip
   ) {
     corner-shape: squircle;
   }
@@ -87,7 +87,7 @@
 
 /* Apple Liquid Glass 共享 138° 镜面高光倒角（仅外层容器与独立控件，内嵌选中态不叠双边框） */
 :where(
-  .ghost, .danger-btn, .play-primary-btn.has-progress, .watch-toggle-btn, .online-back,
+  .ghost, .danger-btn, .play-primary-btn.has-progress, .watch-toggle-btn, .fav-toggle-btn, .online-back,
   .nav a.active, .icon-link.active, .search, .lg-select,
   .spotlight-pick, .shelf-arrow, .browse-modes,
   .browse-filters, .filters, .filter a.on, .season-tabs button,
@@ -114,7 +114,7 @@
 
 /* 交互液态玻璃悬停追光层（仅对按钮/控件启用，避免遮挡容器内容） */
 :where(
-  .primary, .ghost, .danger-btn, .play-primary-btn, .watch-toggle-btn, .online-back,
+  .primary, .ghost, .danger-btn, .play-primary-btn, .watch-toggle-btn, .fav-toggle-btn, .online-back,
   .spotlight-pick, .shelf-arrow, .ep, .lg-select
 )::after {
   content: "";
@@ -129,7 +129,7 @@
   transition: opacity .22s ease;
 }
 :where(
-  .primary, .ghost, .danger-btn, .play-primary-btn, .watch-toggle-btn, .online-back,
+  .primary, .ghost, .danger-btn, .play-primary-btn, .watch-toggle-btn, .fav-toggle-btn, .online-back,
   .spotlight-pick, .shelf-arrow, .ep, .lg-select
 ):hover::after {
   opacity: 1;
@@ -640,15 +640,33 @@ body.cinema-backdrop-active.is-scrolled .topbar {
 }
 .shelf-arrow:enabled:active { transform: scale(.94); }
 .shelf-arrow:disabled { opacity: .34; cursor: default; box-shadow: none; }
-.shelf-viewport { position: relative; }
-.shelf-viewport[data-overflow-right="true"]::after {
-  content: ""; position: absolute; top: 0; right: 0; bottom: 10px; width: 44px; pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--bg));
+.shelf-viewport, .still-strip-wrap, .cast-strip-wrap, .rail-wrap { position: relative; margin-inline: -3px; }
+.hscroll-fade[data-overflow-right="true"]:not([data-overflow-left="true"]) {
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 76px), rgba(0, 0, 0, .45) calc(100% - 26px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 76px), rgba(0, 0, 0, .45) calc(100% - 26px), transparent 100%);
+}
+.hscroll-fade[data-overflow-left="true"]:not([data-overflow-right="true"]) {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .45) 26px, #000 76px, #000 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .45) 26px, #000 76px, #000 100%);
+}
+.hscroll-fade[data-overflow-left="true"][data-overflow-right="true"] {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .45) 26px, #000 76px, #000 calc(100% - 76px), rgba(0, 0, 0, .45) calc(100% - 26px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, .45) 26px, #000 76px, #000 calc(100% - 76px), rgba(0, 0, 0, .45) calc(100% - 26px), transparent 100%);
+}
+.recommendation-list, .rail, .still-strip, .cast-strip, .history-cw-rail {
+  scrollbar-width: none; -ms-overflow-style: none;
+}
+.recommendation-list::-webkit-scrollbar,
+.rail::-webkit-scrollbar,
+.still-strip::-webkit-scrollbar,
+.cast-strip::-webkit-scrollbar,
+.history-cw-rail::-webkit-scrollbar {
+  display: none; width: 0; height: 0;
 }
 .recommendation-list {
   display: grid; grid-auto-flow: column; grid-auto-columns: max(136px, calc((100% - 84px) / 7));
-  gap: 14px; overflow-x: auto; padding: 3px 3px 10px; margin-inline: -3px; scroll-padding-inline: 3px;
-  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent; scroll-snap-type: x proximity;
+  gap: 14px; overflow-x: auto; padding: 3px 3px 6px; scroll-padding-inline: 3px;
+  scroll-snap-type: x proximity;
 }
 .recommendation-card { display: block; min-width: 0; scroll-snap-align: start; }
 .recommendation-card .online-art { border: 0; border-radius: var(--r-md); transition: transform .2s; }
@@ -713,6 +731,9 @@ body.cinema-backdrop-active.is-scrolled .topbar {
 .grid.browse-grid { grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)); }
 .home-continue { margin-top: 28px; }
 .home-continue:empty { display: none; }
+.home-favorites { margin-top: 28px; }
+.home-favorites:empty { display: none; }
+.home-favorites .recommendation-shelf { margin-top: 0; }
 .home-library { margin-top: 28px; }
 .home-library:empty { display: none; }
 
@@ -724,7 +745,7 @@ body.cinema-backdrop-active.is-scrolled .topbar {
 .row h2 { font-size: 19px; margin: 0 0 12px; display: flex; align-items: center; gap: 10px; }
 .row h2 a { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; font-weight: 400; color: var(--muted); }
 .row h2 a:hover { color: var(--accent); }
-.rail { display: grid; grid-auto-flow: column; grid-auto-columns: 152px; gap: 14px; overflow-x: auto; padding: 3px 3px 10px; margin-inline: -3px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent; }
+.rail { display: grid; grid-auto-flow: column; grid-auto-columns: 152px; gap: 14px; overflow-x: auto; padding: 3px 3px 6px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 22px 16px; }
 
 /* 锁定超椭圆媒体卡片裁切并将 1px 描边置顶绘制，避免 Chromium 140 缩放动画与 backdrop-filter 合成时遮挡四角圆弧 */
@@ -1077,11 +1098,21 @@ body.cinema-backdrop-active.is-scrolled .topbar {
   width: 18px; height: 18px; stroke-width: 1.85;
   position: relative; z-index: 1; flex: none;
 }
-.watch-toggle-btn[aria-pressed="true"] {
+.watch-toggle-btn[aria-pressed="true"],
+.fav-toggle-btn[aria-pressed="true"] {
   background: var(--lg-fill-active); --rim: var(--lg-rim-hover);
   color: var(--accent); box-shadow: var(--lg-shadow-active);
 }
-.watch-toggle-btn[aria-pressed="true"]:hover { color: var(--accent-hover); }
+.watch-toggle-btn[aria-pressed="true"]:hover,
+.fav-toggle-btn[aria-pressed="true"]:hover { color: var(--accent-hover); }
+.local-fav-btn { display: inline-flex; align-items: center; gap: 6px; }
+.local-fav-btn svg { width: 16px; height: 16px; stroke-width: 1.85; position: relative; z-index: 1; }
+.local-fav-btn[aria-pressed="true"] {
+  background: var(--lg-fill-active); --rim: var(--lg-rim-hover);
+  color: var(--accent); box-shadow: var(--lg-shadow-active);
+}
+.local-fav-btn[aria-pressed="true"]:hover { color: var(--accent-hover); }
+.fav-card-meta { display: inline-flex; align-items: center; gap: 5px; }
 
 /* 选集液态玻璃分段切换 */
 .ep-view-toggle {
@@ -1103,11 +1134,9 @@ body.cinema-backdrop-active.is-scrolled .topbar {
   box-shadow: var(--lg-shadow-active);
 }
 
-.still-strip-wrap { position: relative; }
 .still-strip {
   display: grid; grid-auto-flow: column; grid-auto-columns: 276px; gap: 16px;
-  overflow-x: auto; padding: 4px 2px 12px; scroll-snap-type: x proximity;
-  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent;
+  overflow-x: auto; padding: 4px 3px 6px; scroll-padding-inline: 3px; scroll-snap-type: x proximity;
 }
 .still-card {
   display: flex; flex-direction: column; gap: 8px; padding: 0; border: 0; background: transparent;
@@ -1158,8 +1187,7 @@ body.cinema-backdrop-active.is-scrolled .topbar {
 .cast-section h2 { margin: 0; font-size: 19px; }
 .cast-strip {
   display: grid; grid-auto-flow: column; grid-auto-columns: 108px; gap: 16px;
-  overflow-x: auto; padding: 4px 2px 12px;
-  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent;
+  overflow-x: auto; padding: 4px 3px 6px;
 }
 .cast-card {
   display: flex; flex-direction: column; align-items: center; text-align: center; gap: 7px;
@@ -1203,8 +1231,7 @@ body.cinema-backdrop-active.is-scrolled .topbar {
 .history-head-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
 .history-cw-rail {
   display: grid; grid-auto-flow: column; grid-auto-columns: 304px; gap: 16px;
-  overflow-x: auto; padding: 3px 3px 12px;
-  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent;
+  overflow-x: auto; padding: 3px 3px 6px;
 }
 .history-cw-card { position: relative; min-width: 0; }
 .history-cw-media {
