@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://893268818-cloud.github.io/ATP-Open/sitemap.xml

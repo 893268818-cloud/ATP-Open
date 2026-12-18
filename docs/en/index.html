@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>ATP — Open-Source Native Media Player for macOS (libmpv), Apple TV (SMB/NAS), Android TV &amp; Windows</title>
+  <meta name="description" content="ATP is a free, MIT-licensed cross-platform cinema media player. Native Swift macOS app (~35.6 MB DMG with bundled libmpv hardware decoding, ~73 MB idle RAM, zero Homebrew required) and native Apple TV (tvOS) SMB/NAS player with TMDB scraping, favorites, and ad filtering.">
+  <meta name="keywords" content="ATP media player,open source macOS video player,libmpv macOS player,Apple TV SMB NAS player,tvOS MPVKit player,open source Infuse alternative,TMDB poster wall,Android TV video player,HLS ad filter">
+  <link rel="canonical" href="https://893268818-cloud.github.io/ATP-Open/en/">
+  <link rel="alternate" hreflang="zh-CN" href="https://893268818-cloud.github.io/ATP-Open/">
+  <link rel="alternate" hreflang="en" href="https://893268818-cloud.github.io/ATP-Open/en/">
+  <link rel="alternate" hreflang="x-default" href="https://893268818-cloud.github.io/ATP-Open/">
+  <link rel="icon" type="image/png" href="../favicon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ATP">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="ATP — Open-Source Native Media Player for macOS, Apple TV &amp; NAS">
+  <meta property="og:description" content="35.6 MB native macOS Swift app with bundled libmpv hardware decoding (~73 MB idle RAM), plus Apple TV SMB/NAS cinema with TMDB scraping, favorites, and ad filtering.">
+  <meta property="og:url" content="https://893268818-cloud.github.io/ATP-Open/en/">
+  <meta property="og:image" content="https://893268818-cloud.github.io/ATP-Open/og-cover.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ATP open-source native media player macOS home screen preview">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ATP — Open-Source Native Media Player for macOS &amp; Apple TV">
+  <meta name="twitter:description" content="35.6 MB native Swift macOS app with bundled libmpv, Apple TV SMB/NAS + TMDB scraping, favorites, MIT open source.">
+  <meta name="twitter:image" content="https://893268818-cloud.github.io/ATP-Open/og-cover.jpg">
+
+  <link rel="stylesheet" href="../site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "ATP",
+    "alternateName": ["ATP Player", "ATP-Open"],
+    "description": "Free, MIT-licensed cross-platform cinema media player featuring a 35.6 MB native Swift macOS app with bundled libmpv and a native Apple TV (tvOS) SMB/NAS & TMDB library client.",
+    "url": "https://893268818-cloud.github.io/ATP-Open/en/",
+    "downloadUrl": "https://github.com/893268818-cloud/ATP-Open/releases/download/v1.5.0/ATP-1.5.0-macOS-arm64.dmg",
+    "installUrl": "https://github.com/893268818-cloud/ATP-Open/releases/latest",
+    "softwareVersion": "1.5.0",
+    "fileSize": "35.6MB",
+    "applicationCategory": "MultimediaApplication",
+    "operatingSystem": "macOS 14+, tvOS 17+, Android TV 7.0+, Windows 10+",
+    "license": "https://opensource.org/licenses/MIT",
+    "isAccessibleForFree": true,
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "screenshot": [
+      "https://893268818-cloud.github.io/ATP-Open/screenshots/mac-home.jpg",
+      "https://893268818-cloud.github.io/ATP-Open/screenshots/mac-detail-series.jpg",
+      "https://893268818-cloud.github.io/ATP-Open/screenshots/mac-detail-movie.jpg",
+      "https://893268818-cloud.github.io/ATP-Open/screenshots/mac-player.jpg"
+    ],
+    "sameAs": [
+      "https://github.com/893268818-cloud/ATP-Open"
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Does macOS ATP require Homebrew or an external mpv installation?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Starting with v1.5.0, ATP.app bundles libmpv.2.dylib and all 50 transitive dylibs inside the app bundle. Drag it into Applications and play immediately. Homebrew is only optional if you want aria2 and ffmpeg for offline downloads."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Which video formats and subtitle types are supported?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Both macOS and Apple TV local library modes are powered by libmpv and MPVKit, supporting MKV, MP4, MOV, TS, HLS (M3U8), HEVC (H.265), H.264, AV1, multi-track audio, and embedded or external ASS and SRT subtitles."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I use ATP without a TMDB API key?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Playback, search, multi-source probing, ad and marquee filtering, favorites, watch history, and local playback all work without a key. Adding a TMDB v3 API key unlocks 16:9 HD backdrops, ClearLogos, episode stills, and cast portraits."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How does Apple TV connect to a local NAS or SMB share?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "The tvOS 17+ app uses AMSMB2 with Bonjour and LAN subnet auto-discovery. Once added, ATP scrapes movie and TV metadata from TMDB and plays MKV/HEVC files directly via MPVKit hardware decoding."
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./">
+        <img class="brand-icon" src="../favicon.png" alt="ATP icon" width="32" height="32">
+        <span>ATP</span>
+      </a>
+      <nav class="header-nav" aria-label="Main navigation">
+        <a href="#features">Features</a>
+        <a href="#platforms">Platforms</a>
+        <a href="#download">Download</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/893268818-cloud/ATP-Open" rel="noopener">GitHub</a>
+        <a class="nav-lang" href="../" hreflang="zh-CN">简体中文</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <div class="eyebrow"><span class="dot" aria-hidden="true"></span>v1.5.0 Native macOS Rewrite · Free &amp; MIT Open Source</div>
+        <h1>A Native Cinema Media Player<br>for Desktop &amp; Living Room</h1>
+        <p class="hero-lead">
+          Built for macOS, Apple TV (tvOS), Android TV, and Windows. The native Swift macOS app ships in a 35.6 MB DMG with bundled libmpv hardware decoding and ~73 MB idle RAM—while Apple TV connects directly to your LAN SMB/NAS shares with TMDB artwork.
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="https://github.com/893268818-cloud/ATP-Open/releases/download/v1.5.0/ATP-1.5.0-macOS-arm64.dmg">
+            Download for macOS <span class="btn-sub">Apple Silicon · 35.6 MB</span>
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/893268818-cloud/ATP-Open" rel="noopener">
+            View Source on GitHub
+          </a>
+        </div>
+        <figure class="shot-frame" style="margin:0">
+          <img src="../screenshots/mac-home.jpg" alt="ATP native macOS media player borderless 16:9 panoramic home screen" width="1279" height="809" fetchpriority="high">
+        </figure>
+      </div>
+    </section>
+
+    <section class="stats-section" aria-label="Key benchmarks">
+      <div class="wrap stats-grid">
+        <div class="stat-card">
+          <div class="stat-val">35.6<span>MB</span></div>
+          <div class="stat-label">macOS DMG download size (85% smaller after removing Chromium)</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">~73<span>MB</span></div>
+          <div class="stat-label">Idle physical RAM; GPU &amp; decoder freed immediately after playback</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">50<span>libs</span></div>
+          <div class="stat-label">Self-contained libmpv dylibs bundled—zero Homebrew setup needed</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">4<span>OS</span></div>
+          <div class="stat-label">Native clients across macOS, Apple TV, Android TV &amp; Windows</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <header class="section-head">
+          <h2>Lightweight Engineering, Theater-Grade UI</h2>
+          <p>Designed around fast browsing, ultra-low memory overhead, and distraction-free playback with Liquid Glass and continuous squircle geometry.</p>
+        </header>
+
+        <div class="story-list">
+          <article class="story">
+            <div class="story-media">
+              <img src="../screenshots/mac-detail-series.jpg" alt="ATP panoramic series detail page with ClearLogo and 16:9 episode stills" width="1279" height="809" loading="lazy">
+            </div>
+            <div class="story-copy">
+              <span class="story-kicker">Cinema Metadata &amp; Watchlist</span>
+              <h3>Panoramic Detail Pages &amp; One-Click Favorites</h3>
+              <p>Optional TMDB enrichment brings full-bleed 16:9 backdrops, transparent ClearLogos, 16:9 episode stills, and cast portrait walls with scrollbar-free edge-faded shelves.</p>
+              <ul class="story-points">
+                <li>Bookmark both online titles and local library entries in SQLite-backed Favorites</li>
+                <li>Hover intent prefetching &amp; 1:1 skeleton frames eliminate layout shifts</li>
+                <li>Per-episode watched tracking, resume sync, and persistent search history</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="story reverse">
+            <div class="story-media">
+              <img src="../screenshots/mac-player.jpg" alt="ATP native libmpv video player on macOS with Liquid Glass HUD controls" width="1280" height="803" loading="lazy">
+            </div>
+            <div class="story-copy">
+              <span class="story-kicker">Native libmpv &amp; Clean Playback</span>
+              <h3>Smart Source Probing &amp; Dual Ad Protection</h3>
+              <p>Powered by bundled libmpv and Apple VideoToolbox hardware decoding with auto-hiding Liquid Glass controls in both windowed and full-screen modes.</p>
+              <ul class="story-points">
+                <li>Probes real video resolution and stream latency concurrently to pick the sharpest source</li>
+                <li>Automatically filters mid-roll HLS ad segments and shields top black-bar marquee banners</li>
+                <li>Tears down GPU video surfaces instantly on returning to the library</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="story">
+            <div class="story-media">
+              <img src="../screenshots/mac-detail-movie.jpg" alt="ATP movie detail screen with bookmark favorite button and cast wall" width="1279" height="809" loading="lazy">
+            </div>
+            <div class="story-copy">
+              <span class="story-kicker">Apple TV &amp; Home NAS</span>
+              <h3>Living-Room Apple TV Direct SMB / NAS</h3>
+              <p>Built natively in SwiftUI with MPVKit and AMSMB2 for tvOS 17+, uniting local NAS collections and online streaming in one open-source app.</p>
+              <ul class="story-points">
+                <li>Automatic Bonjour &amp; LAN subnet SMB/NAS server discovery</li>
+                <li>TMDB poster wall scraping with direct MKV / HEVC / multi-audio hardware decoding</li>
+                <li>Embedded NotoSansSC font for crisp ASS &amp; SRT Chinese subtitle rendering</li>
+              </ul>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="platforms">
+      <div class="wrap">
+        <header class="section-head">
+          <h2>Platform Matrix</h2>
+          <p>Every platform ships with an idiomatic native stack under the MIT open-source license.</p>
+        </header>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Platform</th>
+                <th>Stack</th>
+                <th>Streaming &amp; Watchlist</th>
+                <th>Local / NAS Library</th>
+                <th>Decoding &amp; Subtitles</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>macOS 14+</strong></td>
+                <td>Native Swift + WKWebView + bundled libmpv</td>
+                <td>Multi-source probing, ad &amp; marquee filter, favorites, downloads</td>
+                <td>Local folders &amp; playlists</td>
+                <td>VideoToolbox HW decode, multi-audio &amp; subtitles</td>
+              </tr>
+              <tr>
+                <td><strong>Apple TV (tvOS 17+)</strong></td>
+                <td>Native SwiftUI + AVKit + MPVKit + AMSMB2</td>
+                <td>Remote theater UI, pinyin search, auto-probing, resume</td>
+                <td>LAN SMB/NAS auto-discovery &amp; TMDB scraping</td>
+                <td>MPVKit MKV/HEVC HW decode, ASS/SRT w/ NotoSansSC</td>
+              </tr>
+              <tr>
+                <td><strong>Android TV 7.0+</strong></td>
+                <td>Native Kotlin Android TV app</td>
+                <td>D-pad browse, filter, source switching &amp; resume</td>
+                <td>—</td>
+                <td>Native stream playback</td>
+              </tr>
+              <tr>
+                <td><strong>Windows x64</strong></td>
+                <td>Python desktop app + standalone installer</td>
+                <td>Online streaming &amp; offline downloads</td>
+                <td>Local folders &amp; full-text search</td>
+                <td>MPV / stream playback</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="download">
+      <div class="wrap">
+        <header class="section-head">
+          <h2>Download &amp; Build from Source</h2>
+          <p>All binaries and SHA-256 checksums are published directly on GitHub Releases.</p>
+        </header>
+        <div class="download-grid">
+          <div class="download-card">
+            <h3>macOS (Apple Silicon · Recommended)</h3>
+            <p>Download the 35.6 MB DMG and drag <code>ATP.app</code> to Applications. Zero Homebrew setup needed for playback; optionally install <code>brew install aria2 ffmpeg</code> for offline downloads.</p>
+            <div class="download-actions">
+              <a class="btn btn-primary" href="https://github.com/893268818-cloud/ATP-Open/releases/download/v1.5.0/ATP-1.5.0-macOS-arm64.dmg">Download v1.5.0 DMG</a>
+              <a class="btn btn-ghost" href="https://github.com/893268818-cloud/ATP-Open/releases/latest" rel="noopener">Checksums &amp; All Releases</a>
+            </div>
+          </div>
+          <div class="download-card">
+            <h3>Apple TV / Android TV / Source Build</h3>
+            <p>Clone the repository to open the tvOS Xcode project, compile the Android TV APK, or rebuild the self-contained macOS DMG locally.</p>
+            <pre class="code-block"><code>git clone https://github.com/893268818-cloud/ATP-Open.git
+cd ATP-Open
+./macOS/scripts/build_mac_app.sh</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="wrap">
+        <header class="section-head">
+          <h2>Frequently Asked Questions</h2>
+          <p>Quick answers on dependencies, supported codecs, TMDB artwork, and Apple TV NAS playback.</p>
+        </header>
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>Does macOS ATP require Homebrew or an external mpv installation?</summary>
+            <p>No. Starting with v1.5.0, ATP.app bundles libmpv.2.dylib and all 50 transitive dylibs inside the app bundle. Drag it into Applications and play immediately. Homebrew is only optional if you want aria2 and ffmpeg for offline downloads.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Which video formats and subtitle types are supported?</summary>
+            <p>Both macOS and Apple TV local library modes are powered by libmpv and MPVKit, supporting MKV, MP4, MOV, TS, HLS (M3U8), HEVC (H.265), H.264, AV1, multi-track audio, and embedded or external ASS and SRT subtitles.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Can I use ATP without a TMDB API key?</summary>
+            <p>Yes. Playback, search, multi-source probing, ad and marquee filtering, favorites, watch history, and local playback all work without a key. Adding a TMDB v3 API key unlocks 16:9 HD backdrops, ClearLogos, episode stills, and cast portraits.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How does Apple TV connect to a local NAS or SMB share?</summary>
+            <p>The tvOS 17+ app uses AMSMB2 with Bonjour and LAN subnet auto-discovery. Once added, ATP scrapes movie and TV metadata from TMDB and plays MKV/HEVC files directly via MPVKit hardware decoding.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span>ATP — Open-Source Native Media Player (MIT License)</span>
+      <div class="footer-links">
+        <a href="https://github.com/893268818-cloud/ATP-Open" rel="noopener">GitHub Repo</a>
+        <a href="https://github.com/893268818-cloud/ATP-Open/releases" rel="noopener">Releases</a>
+        <a href="https://github.com/893268818-cloud/ATP-Open/issues" rel="noopener">Issues</a>
+        <a href="../" hreflang="zh-CN">简体中文</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

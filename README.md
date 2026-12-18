@@ -1,40 +1,59 @@
-# ATP
+# ATP — 开源跨平台影院级影音播放器（macOS / Apple TV / Android TV / Windows）
 
-ATP 是一款面向 macOS、Apple TV、Android TV 与 Windows 的开源影音播放器，支持在线片源搜索、全景影院详情、多路清晰度与网速优选、去插播广告、顶部黑边跑马灯屏蔽、离线下载以及本地文件夹 / NAS SMB 片库播放。
+简体中文 | [English](README.en.md) · [项目官网](https://893268818-cloud.github.io/ATP-Open/) · [下载最新版本 (v1.5.0)](https://github.com/893268818-cloud/ATP-Open/releases/latest) · [MIT 许可证](LICENSE)
+
+**ATP** 是一款免费开源的跨平台影音播放器与个人影院片库客户端，覆盖 **macOS（Apple Silicon 原生 Swift + 内置 `libmpv` 硬解）**、**Apple TV（tvOS 原生 SwiftUI + MPVKit + SMB/NAS）**、**Android TV / Google TV** 与 **Windows**。支持在线片源搜索与聚合播放、局域网 NAS / SMB 本地片库刮削、TMDB 全景影院海报墙、多路清晰度与网速优选、HLS 去插播广告、顶部黑边跑马灯屏蔽、片单收藏与离线下载。
+
+> **为什么选择 ATP？** macOS 原生版彻底告别 Chromium / Electron 臃肿外壳，**仅约 35.6 MB 安装包即内置全套 50 个 `libmpv` 解码动态库**，免装 Homebrew 开箱即播，冷启动物理内存仅约 73 MB；Apple TV 版原生直连家庭 SMB / NAS，支持 MKV / HEVC 硬解与 ASS / SRT 中文字幕，是轻量免费的家庭观影与开源影院播放器方案。
+
+---
 
 ## 界面预览
 
-### 沉浸式液态玻璃首页
-![ATP 首页](docs/screenshots/mac-home.jpg)
+### 无框 16:9 全景推荐首页与沉浸式标题栏
+![ATP macOS 原生影音播放器无框 16:9 全景推荐首页与继续观看界面](docs/screenshots/mac-home.jpg)
 
-### 全景影院详情页（高清背景 · ClearLogo · 16:9 分集剧照 · 演职员墙）
+### 全景影院详情页（高清剧照 · ClearLogo · 16:9 分集剧照 · 演职员墙 · 一键收藏）
 
-| 剧集详情与分集剧照 | 电影详情与演职员墙 |
+| 剧集详情与 16:9 分集剧照 | 电影详情与演职员头像墙 |
 | :---: | :---: |
-| ![剧集详情](docs/screenshots/mac-detail-series.jpg) | ![电影详情](docs/screenshots/mac-detail-movie.jpg) |
+| ![ATP 剧集全景影院详情页与 16:9 分集剧照列表](docs/screenshots/mac-detail-series.jpg) | ![ATP 电影全景详情页、收藏按钮与演职员头像墙](docs/screenshots/mac-detail-movie.jpg) |
 
-### 原生全屏 / 窗口播控（悬浮液态玻璃控制栏 · 多路优选 · 去广告）
-![ATP 原生播放器](docs/screenshots/mac-player.jpg)
+### 原生窗口 / 全屏播控（液态玻璃悬浮控制栏 · 自动选线 · 去广告 · 跑马灯屏蔽）
+![ATP macOS 原生 libmpv 硬件解码播放器与液态玻璃悬浮控制栏](docs/screenshots/mac-player.jpg)
+
+---
+
+## 多平台能力一览
+
+| 平台 | 技术架构 | 在线片源与多路优选 | 本地片库 / NAS SMB | TMDB 影院刮削 | 硬件解码与字幕 | 离线下载 / 收藏 |
+| --- | --- | :---: | :---: | :---: | :---: | :---: |
+| **macOS**（14+） | 原生 Swift + `WKWebView` + 内置 `libmpv` | 支持（含去广告、跑马灯屏蔽） | 支持本地文件夹与播放列表 | 支持（全景背景、ClearLogo、分集剧照、演职员） | VideoToolbox 硬解，多音轨与内外挂字幕 | 支持收藏夹与离线下载 |
+| **Apple TV**（tvOS 17+） | 原生 SwiftUI + AVKit + MPVKit + AMSMB2 | 支持（遥控器影院视图） | 支持局域网 Bonjour / SMB 自动发现与直连 | 支持自动识别刮削与海报墙 | MPVKit 硬解 MKV/HEVC，内嵌中文字体 ASS/SRT | 支持续播与观看记录 |
+| **Android TV**（7.0+） | 原生 Kotlin Android TV 应用 | 支持（方向键筛选、选线） | — | — | 系统与流媒体直播 | 支持播放记录续播 |
+| **Windows**（x64） | Python 桌面端 + 独立安装器 | 支持 | 支持本地文件夹与片库索引 | — | MPV / 流媒体播放 | 支持离线下载 |
 
 ---
 
 ## 核心特性
 
-- **现代液态玻璃与全景影院界面**：macOS 沉浸式透明标题栏、连续曲率圆角（Squircle）液态玻璃控件、历史前后导航（`⌘[` / `⌘]`）、独立观看记录页与持久化搜索历史。
-- **零跳变高速详情加载**：后端长连接复用 + TMDB 单次合并请求与本地磁盘缓存 + 前端悬停/按下意图预取与 1:1 影院骨架屏，消除旧布局向新布局突变。
-- **高清晰度 + 高速优先多路侦测**：自动并发解析真实视频分辨率（区分虚标源）与首包延迟/下载速度，优先起播最清晰、最流畅的线路；多码率片源支持底部「画质」手动切换。
-- **双重去广告与低占用硬解**：自动过滤 HLS 插播广告片段，并支持 GPU 零拷贝自动识别与遮盖/裁去顶部黑边硬编码跑马灯；默认启用 VideoToolbox 硬件解码、内存缓冲封顶与退回片库即时释放。
-- **Apple TV 在线 + 本地 NAS 片库**：支持在线影院增强与家庭局域网 SMB/NAS 片库自动发现、TMDB 元数据刮削、MPVKit 硬件直解及内外挂 ASS/SRT 中文字幕。
+- **极致轻量与低内存架构（macOS 原生版）**：移除 PySide6 与 Chromium（QtWebEngineCore）后，安装包从 `234 MB` 降至约 **`35.6 MB`**（且已内置全部 50 个 `libmpv` 依赖动态库，免装 Homebrew），片库冷启动物理内存仅约 **`73 MB`**，退回片库立即释放视频与显存上下文。
+- **Apple 风格沉浸式影院界面**：无 Logo 沉浸式 macOS 透明标题栏、连续曲率圆角（Squircle）液态玻璃控件、无框 16:9 四边渐隐推荐首页、隐藏横向滚动条并带左右双侧动态渐隐、历史前进/后退导航（`⌘[` / `⌘]`）、独立「观看记录」与持久化搜索历史。
+- **一键收藏与片单管理**：在线片源与本地片库均支持在详情页一键收藏，持久化写入本地 SQLite，通过顶栏独立「我的收藏」海报墙与首页「我的收藏」横排快速找到想看的内容。
+- **零跳变高速详情加载**：后端长连接复用 + TMDB 单次合并请求与本地磁盘缓存 + 前端悬停/按下意图预取与 1:1 影院骨架屏，切换页面与返回首页首帧即显。
+- **高清晰度 + 高速优先多路侦测**：自动并发解析真实视频分辨率（区分虚标 4K/蓝光源）与首包延迟/下载速度，优先起播最清晰、最流畅的线路；多码率片源支持播放栏手动切换画质。
+- **双重去广告与硬解护航**：自动过滤 HLS 插播广告片段，并支持 GPU 零拷贝自动识别与遮盖/裁去顶部黑边硬编码跑马灯；默认启用 VideoToolbox 硬件解码与内存缓冲封顶。
+- **Apple TV 家庭 NAS / SMB 影院**：原生支持局域网 SMB/NAS 自动发现（Bonjour + 子网探测）、影视文件自动识别与 TMDB 刮削、MPVKit 硬件直解 MKV/HEVC 多音轨及内嵌中文字体的 ASS/SRT 字幕渲染。
 
 ---
 
-## macOS
+## macOS 安装与使用
 
-在 [最新发布](https://github.com/893268818-cloud/ATP-Open/releases/latest) 下载安装镜像（需要 macOS 14 或更新版本）。
+在 [GitHub Releases 最新版本](https://github.com/893268818-cloud/ATP-Open/releases/latest) 下载安装镜像（需要 macOS 14 Sonoma 或更新版本）。
 
 | Mac 处理器 | 安装镜像 | 说明 |
 | --- | --- | --- |
-| Apple 芯片（推荐） | `ATP-1.5.0-macOS-arm64.dmg`（约 35 MB） | 原生 Swift + 系统 `WKWebView` + **内置全套 `libmpv` 解码库**，免装 Homebrew 开箱即播 |
+| Apple 芯片（M1 / M2 / M3 / M4，推荐） | `ATP-1.5.0-macOS-arm64.dmg`（约 35.6 MB） | 原生 Swift + 系统 `WKWebView` + **内置全套 `libmpv` 解码库**，免装 Homebrew 开箱即播 |
 | Intel 处理器 | 查看 [v1.3.0](https://github.com/893268818-cloud/ATP-Open/releases/tag/v1.3.0) 或按下方步骤从源码构建 | 历史 `x86_64` 镜像 |
 
 打开 DMG 镜像后将 `ATP.app` 拖入「应用程序」即可直接观看；如需使用离线下载功能，可按需安装下载工具：
@@ -45,14 +64,13 @@ brew install aria2 ffmpeg
 
 > 发布镜像内的 App 使用临时签名，未提交 Apple 公证，首次打开如提示受限，可在「系统设置 → 隐私与安全性」中允许打开。
 
-- **极致轻量与低内存**：移除 PySide6 / Chromium（QtWebEngineCore）后，安装包从 234 MB 缩小至 **35 MB**（且已内置全部 50 个 `libmpv` 依赖动态库），片库冷启动物理内存仅约 **73 MB**，退回片库即时销毁播放与显存上下文。
-- **TMDB 影院增强（可选）**：在 `~/Library/Application Support/ATP/settings.json` 中写入 `{"tmdb_api_key": "你的 TMDB v3 Key"}`（或设置环境变量 `ATP_TMDB_API_KEY`），即可启用全景背景图、透明 ClearLogo、分集 16:9 剧照与演职员头像墙；不配置也可正常使用全部基础功能。
+- **TMDB 影院增强（可选）**：在 `~/Library/Application Support/ATP/settings.json` 中写入 `{"tmdb_api_key": "你的 TMDB v3 Key"}`（或设置环境变量 `ATP_TMDB_API_KEY`），即可启用首页与详情页 16:9 高清背景、透明 ClearLogo、分集 16:9 剧照与演职员头像墙；不配置也可正常使用全部基础功能。
 - **离线下载**：点击顶栏「下载」可粘贴链接，或在详情/播放页下载当前剧集。HTTP/HTTPS 直链与磁力链接由 aria2 下载，HLS 分段视频由 FFmpeg 封装为 MKV，默认保存至 `~/Downloads/ATP`。
 - **智能选线与去广告**：播放栏默认开启「自动选线」与「去广告」（支持自动过滤插播广告及顶部黑边跑马灯 GPU 遮罩/裁黑边）；窗口与全屏模式下静置 2.5 秒自动隐藏上下控制栏。
 
 ### macOS 从源码重建
 
-需要 Xcode 命令行工具、Homebrew `mpv`（用于打包内置解码库）与 Python 3.12：
+需要 Xcode 命令行工具、Homebrew `mpv`（仅用于打包内置解码库）与 Python 3.12：
 
 ```sh
 brew install mpv
@@ -61,16 +79,16 @@ python3.12 -m venv .venv
 ./macOS/scripts/build_mac_app.sh
 ```
 
-片库、缓存与续播记录保存在 `~/Library/Application Support/ATP`。架构与接口文档见 [macOS 原生架构重构方案](docs/macOS原生架构重构/01技术设计方案.md)、[桌面界面优化文档](docs/桌面界面优化/01技术设计方案.md) 与 [离线下载前端接口契约](docs/离线下载/03前端接口契约.md)。
+片库、收藏、缓存与续播记录保存在 `~/Library/Application Support/ATP`。架构与接口文档见 [macOS 原生架构重构方案](docs/macOS原生架构重构/01技术设计方案.md)、[桌面界面优化文档](docs/桌面界面优化/01技术设计方案.md) 与 [离线下载前端接口契约](docs/离线下载/03前端接口契约.md)。
 
 ---
 
-## Apple TV
+## Apple TV（tvOS）
 
-[Apple TV 工程](tvOS/ATP-TV.xcodeproj)使用 SwiftUI、AVKit、MPVKit 与 AMSMB2，最低支持 tvOS 17，包含**在线片库影院视图**与**本地 NAS / SMB 片库**两大模块：
+[Apple TV 工程](tvOS/ATP-TV.xcodeproj)使用原生 SwiftUI、AVKit、MPVKit 与 AMSMB2，最低支持 tvOS 17，包含**在线片库影院视图**与**本地 NAS / SMB 片库**两大模块：
 
 - **在线片库**：遥控器浏览、筛选、中文/拼音搜索、全景影院详情、自动多路优选、续播与观看记录。
-- **本地 NAS 片库**：支持局域网 SMB/NAS 自动发现（Bonjour + 子网探测）、影视文件自动识别与 TMDB 刮削、MPVKit 原生解码（支持 MKV / HEVC / 多音轨）与内嵌 NotoSansSC 字体的 ASS/SRT 字幕渲染。
+- **本地 NAS / SMB 片库**：支持局域网 SMB/NAS 自动发现（Bonjour + 子网探测）、影视文件自动识别与 TMDB 刮削、MPVKit 原生解码（支持 MKV / HEVC / 多音轨）与内嵌 NotoSansSC 字体的 ASS/SRT 字幕渲染。
 
 构建与安装：
 
@@ -81,7 +99,7 @@ python3.12 -m venv .venv
 
 ---
 
-## 安卓电视
+## Android TV / Google TV
 
 [安卓电视工程](androidTV)适用于 Android TV 和 Google TV（最低 Android TV 7.0），支持方向键搜索、筛选、选集、切换线路与播放记录续播。
 
@@ -115,10 +133,34 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Setup HLS Player.ps1"
 
 ---
 
+## 常见问题（FAQ）
+
+<details>
+<summary><strong>macOS 版安装后还需要额外安装 Homebrew 或 mpv 吗？</strong></summary>
+
+不需要。自 `v1.5.0` 起，macOS 安装包已将 `libmpv.2.dylib` 及其全部 50 个解码依赖动态库直接重定位并打包进 `ATP.app` 内，拖入「应用程序」即可直接硬解播放。只有当你使用「离线下载」功能时，才需要按需安装 `aria2` 和 `ffmpeg`。
+</details>
+
+<details>
+<summary><strong>支持哪些常见视频格式、编码和字幕？</strong></summary>
+
+macOS 端与 Apple TV 本地片库均基于 `libmpv / MPVKit`，原生支持 MKV、MP4、MOV、TS、HLS（M3U8）、HEVC（H.265）、H.264、AV1 等常见封装与编码，支持多音轨切换与内封 / 外挂 ASS、SRT 中文字幕。
+</details>
+
+<details>
+<summary><strong>没有配置 TMDB API Key 能正常使用吗？</strong></summary>
+
+完全可以。所有片源搜索、多路自动选线、去广告、播放、收藏夹、观看记录和离线下载都不依赖 TMDB Key；配置 TMDB v3 API Key 后会额外解锁 16:9 首页与详情全景剧照、透明 ClearLogo、分集剧照与演职员头像墙。
+</details>
+
+<details>
+<summary><strong>和 Infuse、IINA 等播放器有什么区别？</strong></summary>
+
+IINA 擅长本地单文件播放，Infuse 是成熟的商业多端片库播放器；ATP 的定位是**完全开源（MIT）且轻量免费**的跨端家庭影院播放器，同时打通了 macOS / Apple TV 在线影院增强（智能选线、去广告、跑马灯遮罩、收藏夹）与 Apple TV 局域网 NAS / SMB + TMDB 海报墙，并坚持原生低内存架构。
+</details>
+
+---
+
 ## 许可证
 
 ATP 自有源码使用 [MIT 许可证](LICENSE)。
-
-- [hls.js 1.6.2](https://github.com/video-dev/hls.js/tree/v1.6.2) 遵循 [Apache 2.0](server/static/vendor/APACHE-2.0.txt)，见 [随附声明](server/static/vendor/hls.LICENSE.txt)。
-- Apple TV 端内嵌字幕字体 `NotoSansSC-Medium.otf` 遵循 SIL Open Font License 1.1，见 [LICENSE-NotoSansSC.txt](tvOS/Resources/SubtitleFonts/LICENSE-NotoSansSC.txt)。
-- macOS 镜像包含 PySide6、Qt 与 Qt WebEngine，第三方许可见 [Qt for Python](https://doc.qt.io/qtforpython-6/licenses.html) 与 [Qt WebEngine 许可证](https://doc.qt.io/qt-6/qtwebengine-licensing.html)。
