@@ -976,9 +976,29 @@ function movieSpotlight(items) {
     request = new AbortController();
     const { signal } = request;
     const item = items[index];
-    const cover = onlineArt(item, "eager");
-    const poster = $("img", cover)?.cloneNode();
-    poster?.addEventListener("error", () => poster.remove(), { once: true });
+    const ambient = h("div", { class: "spotlight-ambient", "aria-hidden": "true" });
+    if (item.poster) {
+      const poster = h("img", {
+        class: "spotlight-ambient-poster", src: item.poster, alt: "", decoding: "async", referrerPolicy: "no-referrer",
+      });
+      poster.addEventListener("error", () => poster.remove(), { once: true });
+      ambient.appendChild(poster);
+    }
+    const mountBackdrop = (url) => {
+      if (!url || signal.aborted || !ambient.isConnected) return;
+      const backdrop = h("img", {
+        class: "spotlight-ambient-backdrop", src: url, alt: "", decoding: "async", referrerPolicy: "no-referrer",
+      });
+      const reveal = () => {
+        if (signal.aborted || !backdrop.isConnected) return;
+        backdrop.classList.add("loaded");
+        ambient.classList.add("has-backdrop");
+      };
+      backdrop.addEventListener("load", reveal, { once: true });
+      backdrop.addEventListener("error", () => backdrop.remove(), { once: true });
+      ambient.appendChild(backdrop);
+      if (backdrop.complete && backdrop.naturalWidth > 0) reveal();
+    };
     const synopsis = h("p", { class: "spotlight-synopsis", hidden: !item.overview }, item.overview);
     picks.forEach((pick, i) => pick.setAttribute("aria-pressed", String(i === index)));
     const meta = h("div", { class: "spotlight-meta" },
@@ -988,17 +1008,20 @@ function movieSpotlight(items) {
       h("a", { class: "primary", href: onlinePath(item, { from: "home" }) }, "查看详情"),
       item,
     );
-    const coverLink = bindOnlinePrefetch(
-      h("a", { class: "spotlight-cover", href: onlinePath(item, { from: "home" }), "aria-label": `查看${item.name}详情` }, cover),
-      item,
-    );
     replaceRenderedChildren(stage,
-      poster ? h("div", { class: "spotlight-ambient", "aria-hidden": "true" }, poster) : null,
+      ambient,
       h("div", { class: "spotlight-copy" },
         h("h1", {}, item.name), meta.childNodes.length ? meta : null,
         synopsis,
-        h("div", { class: "spotlight-actions" }, detailBtn)),
-      coverLink);
+        h("div", { class: "spotlight-actions" }, detailBtn)));
+    const cachedEnrich = peekOnlineEnrichCache(item.id, item.name, 1);
+    if (cachedEnrich?.available && cachedEnrich.backdrop) {
+      mountBackdrop(cachedEnrich.backdrop);
+    } else {
+      fetchOnlineEnrichData(item.id, item.name, item.tags || [], 1).then((enrich) => {
+        if (enrich?.available && enrich.backdrop) mountBackdrop(enrich.backdrop);
+      });
+    }
     if (!item.overview) {
       api(`/api/online/titles/${item.id}?${new URLSearchParams({ name: item.name })}`, { signal }).then((title) => {
         if (title.overview && synopsis.isConnected) {
@@ -1010,6 +1033,14 @@ function movieSpotlight(items) {
   }
 
   select(0);
+  if (items.length > 1) {
+    setTimeout(() => {
+      if (!stage.isConnected) return;
+      for (const item of items.slice(1)) {
+        fetchOnlineEnrichData(item.id, item.name, item.tags || [], 1);
+      }
+    }, 350);
+  }
   return h("section", { class: "movie-spotlight" }, stage,
     picks.length > 1 ? h("div", { class: "spotlight-picks", "aria-label": "切换推荐电影" }, picks) : null);
 }
