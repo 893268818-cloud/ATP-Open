@@ -13,3 +13,5 @@ xcuserdata/
 .superpowers/
 .impeccable/
 tvOS/Secrets.xcconfig
+macOS/.build/
+macOS/.swiftpm/

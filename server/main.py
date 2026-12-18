@@ -6,6 +6,8 @@
   HLS_DATA_DIR          数据目录，默认项目下 data/，与桌面端共用续播进度
   HLS_TOKEN             设置后开启访问令牌（局域网共享时务必设置）
 """
+import base64
+import gc
 import hashlib
 import hmac
 import html
@@ -20,18 +22,22 @@ from dataclasses import asdict
 from pathlib import Path
 from threading import Lock
 from typing import Literal
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import hls_adfilter
 from keke_online import (
     BASE_URL, OnlineCatalogError, OnlineDetails, cached_online_titles, cached_trending_titles,
-    catalog_page, online_details, recommendations, search_titles,
+    catalog_page, exposed_media, online_details, recommendations, search_titles,
 )
+import marquee_shield
 from media_catalog import MediaItem, normalized
 from resume_store import ResumeStore
+import stream_prober
 from tmdb_enricher import enrich_online_title, extract_episode_number
 
 from .db import Database
@@ -885,6 +891,210 @@ def remove_source(request: Request, source_id: int):
     with services.db.write_lock, services.db.connect() as db:
         db.execute("DELETE FROM source WHERE id=?", (source_id,))
         db.execute("DELETE FROM title WHERE id NOT IN (SELECT DISTINCT title_id FROM episode)")
+    return Response(status_code=204)
+
+
+# ---------- 桌面原生外壳内部接口（受 Bearer Token 保护） ----------
+
+class DesktopExtractMediaIn(BaseModel):
+    html: str = Field(min_length=1, max_length=1_200_000)
+
+
+class DesktopProbeStreamIn(BaseModel):
+    url: str = Field(min_length=1, max_length=2000)
+    skip_ads: bool = True
+    forced_variant_url: str = Field("", max_length=2000)
+    is_preferred: bool = False
+    has_pending_4k_hint: bool = False
+    register_clean: bool = True
+
+
+class DesktopMarqueeDetectIn(BaseModel):
+    width: int = Field(ge=64, le=1024)
+    height: int = Field(ge=48, le=1024)
+    stride: int | None = Field(None, ge=192, le=4096)
+    rgb_base64: str = Field(min_length=16, max_length=2_000_000)
+    mode: str = Field("auto", max_length=32)
+    osd_dims: dict | None = None
+
+
+class DesktopMarqueeActionIn(BaseModel):
+    mode: str = Field("auto", max_length=32)
+    detected: bool = False
+    top_pct: float = Field(0.0, ge=0.0, le=0.5)
+    bottom_pct: float = Field(0.0, ge=0.0, le=0.5)
+    has_bottom_bar: bool = False
+    osd_dims: dict | None = None
+
+
+class DesktopResumeQueryIn(BaseModel):
+    key: str = Field(min_length=1, max_length=1000)
+    previous_keys: list[str] = Field(default_factory=list, max_length=30)
+
+
+class DesktopResumeSaveIn(BaseModel):
+    key: str = Field(min_length=1, max_length=1000)
+    seconds: float = Field(ge=0.0)
+
+
+@app.get("/api/desktop/playback-title/{ref}")
+def desktop_playback_title(request: Request, ref: str):
+    details = svc(request).playback_title(ref)
+    if details is None:
+        raise HTTPException(404, "剧集列表已过期，请刷新详情后重新选集。")
+    return {
+        "title": asdict(details.title),
+        "lines": [
+            {
+                "id": line.id,
+                "name": line.name,
+                "quality_hint": stream_prober.line_name_quality_hint(line.name),
+                "episodes": [{**asdict(ep), "label": ep.label} for ep in line.episodes],
+            }
+            for line in details.lines
+        ],
+    }
+
+
+@app.post("/api/desktop/extract-media")
+def desktop_extract_media(body: DesktopExtractMediaIn):
+    try:
+        address = exposed_media(body.html)
+    except OnlineCatalogError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"url": address}
+
+
+@app.post("/api/desktop/probe-stream")
+def desktop_probe_stream(request: Request, body: DesktopProbeStreamIn):
+    services = svc(request)
+    source_url = stream_prober.sanitize_url(body.url)
+    target_url = stream_prober.sanitize_url(body.forced_variant_url) if body.forced_variant_url else source_url
+    probe = stream_prober.probe_stream(target_url)
+
+    clean_playlist_path = ""
+    ad_removed_blocks = 0
+    ad_removed_seconds = 0.0
+    ad_summary = ""
+    if body.skip_ads:
+        filtered = None
+        if probe.playable and probe.media_text and not probe.has_separate_audio:
+            filtered = hls_adfilter.filter_prefetched_m3u8(probe.media_text, probe.media_url)
+        elif not probe.playable:
+            parsed = urlsplit(target_url)
+            if parsed.scheme in {"http", "https"} and ".m3u8" in parsed.path.lower():
+                filtered = hls_adfilter.prepare_clean_playlist(target_url, timeout=4.0)
+        if filtered is not None and filtered.removed_blocks > 0:
+            ad_removed_blocks = filtered.removed_blocks
+            ad_removed_seconds = round(float(filtered.removed_seconds), 1)
+            ad_summary = f"已过滤 {ad_removed_blocks} 段插播广告（约 {max(1, round(ad_removed_seconds))} 秒）"
+            if body.register_clean:
+                playlist_id = services.register_clean_playlist(filtered.playlist)
+                token_qs = f"?token={quote(TOKEN, safe='')}" if TOKEN else ""
+                clean_playlist_path = f"/api/online/clean/{playlist_id}.m3u8{token_qs}"
+
+    score = list(stream_prober.score_probe(probe, is_preferred=body.is_preferred))
+    fast_top = stream_prober.is_fast_top_quality(probe, has_pending_4k_hint=body.has_pending_4k_hint)
+    return {
+        "source_url": source_url,
+        "play_url": probe.play_url,
+        "media_url": probe.media_url,
+        "clean_playlist_path": clean_playlist_path,
+        "variants": [asdict(v) for v in probe.variants],
+        "width": probe.width,
+        "height": probe.height,
+        "codec": probe.codec,
+        "quality_tier": probe.quality_tier,
+        "quality_label": probe.quality_label,
+        "ttfb_ms": probe.ttfb_ms,
+        "speed_kbps": probe.speed_kbps,
+        "playlist_ms": probe.playlist_ms,
+        "total_ms": probe.total_ms,
+        "playable": probe.playable,
+        "has_separate_audio": probe.has_separate_audio,
+        "error": probe.error,
+        "score": score,
+        "fast_top_quality": fast_top,
+        "summary": stream_prober.format_probe_summary(probe),
+        "ad_removed_blocks": ad_removed_blocks,
+        "ad_removed_seconds": ad_removed_seconds,
+        "ad_summary": ad_summary,
+    }
+
+
+def _marquee_action_payload(
+    mode: str,
+    detection: marquee_shield.MarqueeDetection | None,
+    osd_dims: dict | None,
+) -> dict:
+    action_kind, top_pct, bottom_pct = marquee_shield.compute_shield_action(mode, detection)
+    overlay = None
+    video_crop = ""
+    summary = ""
+    if action_kind == "crop":
+        video_crop = marquee_shield.build_video_crop(top_pct, bottom_pct)
+        summary = f"已裁去黑边（{round(top_pct * 100)}%）"
+    elif action_kind == "mask":
+        overlay = marquee_shield.build_top_mask_overlay(osd_dims, top_pct)
+        summary = f"已遮盖顶部跑马灯（{round(top_pct * 100)}%）"
+    return {
+        "action_kind": action_kind,
+        "top_pct": top_pct,
+        "bottom_pct": bottom_pct,
+        "video_crop": video_crop,
+        "overlay": overlay,
+        "clear_overlay": marquee_shield.build_clear_mask_overlay(),
+        "summary": summary,
+    }
+
+
+@app.post("/api/desktop/marquee-detect")
+def desktop_marquee_detect(body: DesktopMarqueeDetectIn):
+    try:
+        raw = base64.b64decode(body.rgb_base64, validate=True)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, "图像数据无效") from exc
+    detection = marquee_shield.detect_top_marquee_rgb(raw, body.width, body.height, body.stride)
+    action = _marquee_action_payload(body.mode, detection if detection.detected else None, body.osd_dims)
+    return {
+        "detection": asdict(detection),
+        "action": action,
+    }
+
+
+@app.post("/api/desktop/marquee-action")
+def desktop_marquee_action(body: DesktopMarqueeActionIn):
+    detection = (
+        marquee_shield.MarqueeDetection(
+            detected=True,
+            top_pct=body.top_pct,
+            bottom_pct=body.bottom_pct,
+            has_bottom_bar=body.has_bottom_bar,
+        )
+        if body.detected
+        else None
+    )
+    return _marquee_action_payload(body.mode, detection, body.osd_dims)
+
+
+@app.post("/api/desktop/resume/query")
+def desktop_resume_query(request: Request, body: DesktopResumeQueryIn):
+    seconds = svc(request).desktop_progress.position(body.key, tuple(body.previous_keys))
+    return {"seconds": float(seconds)}
+
+
+@app.put("/api/desktop/resume", status_code=204)
+def desktop_resume_save(request: Request, body: DesktopResumeSaveIn):
+    if not math.isfinite(body.seconds):
+        raise HTTPException(422, "进度无效")
+    svc(request).desktop_progress.save(body.key, body.seconds)
+    return Response(status_code=204)
+
+
+@app.post("/api/desktop/clear-clean-playlists", status_code=204)
+def desktop_clear_clean_playlists(request: Request):
+    svc(request).clear_clean_playlists()
+    gc.collect()
     return Response(status_code=204)
 
 

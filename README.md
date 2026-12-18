@@ -32,45 +32,38 @@ ATP 是一款面向 macOS、Apple TV、Android TV 与 Windows 的开源影音播
 
 在 [最新发布](https://github.com/893268818-cloud/ATP-Open/releases/latest) 下载安装镜像（需要 macOS 14 或更新版本）。
 
-| Mac 处理器 | 安装镜像 |
-| --- | --- |
-| Apple 芯片 | 文件名包含 `macOS-arm64` |
-| Intel 处理器 | 文件名包含 `macOS-x86_64`（若最新 Release 仅提供 arm64，可参考下方从源码重建或查看 v1.3.0） |
+| Mac 处理器 | 安装镜像 | 说明 |
+| --- | --- | --- |
+| Apple 芯片（推荐） | `ATP-1.5.0-macOS-arm64.dmg`（约 35 MB） | 原生 Swift + 系统 `WKWebView` + **内置全套 `libmpv` 解码库**，免装 Homebrew 开箱即播 |
+| Intel 处理器 | 查看 [v1.3.0](https://github.com/893268818-cloud/ATP-Open/releases/tag/v1.3.0) 或按下方步骤从源码构建 | 历史 `x86_64` 镜像 |
 
-打开 DMG 镜像后将 `ATP.app` 拖入「应用程序」，并在终端安装当前架构的播放与下载依赖：
+打开 DMG 镜像后将 `ATP.app` 拖入「应用程序」即可直接观看；如需使用离线下载功能，可按需安装下载工具：
 
 ```sh
-brew install mpv aria2 ffmpeg
+brew install aria2 ffmpeg
 ```
 
 > 发布镜像内的 App 使用临时签名，未提交 Apple 公证，首次打开如提示受限，可在「系统设置 → 隐私与安全性」中允许打开。
 
+- **极致轻量与低内存**：移除 PySide6 / Chromium（QtWebEngineCore）后，安装包从 234 MB 缩小至 **35 MB**（且已内置全部 50 个 `libmpv` 依赖动态库），片库冷启动物理内存仅约 **73 MB**，退回片库即时销毁播放与显存上下文。
 - **TMDB 影院增强（可选）**：在 `~/Library/Application Support/ATP/settings.json` 中写入 `{"tmdb_api_key": "你的 TMDB v3 Key"}`（或设置环境变量 `ATP_TMDB_API_KEY`），即可启用全景背景图、透明 ClearLogo、分集 16:9 剧照与演职员头像墙；不配置也可正常使用全部基础功能。
 - **离线下载**：点击顶栏「下载」可粘贴链接，或在详情/播放页下载当前剧集。HTTP/HTTPS 直链与磁力链接由 aria2 下载，HLS 分段视频由 FFmpeg 封装为 MKV，默认保存至 `~/Downloads/ATP`。
 - **智能选线与去广告**：播放栏默认开启「自动选线」与「去广告」（支持自动过滤插播广告及顶部黑边跑马灯 GPU 遮罩/裁黑边）；窗口与全屏模式下静置 2.5 秒自动隐藏上下控制栏。
 
 ### macOS 从源码重建
 
-使用与目标 Mac 架构一致的 Python 3.12：
+需要 Xcode 命令行工具、Homebrew `mpv`（用于打包内置解码库）与 Python 3.12：
 
 ```sh
+brew install mpv
 python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt pyinstaller==6.22.3 pillow==13.0.0
-.venv/bin/python -m PyInstaller --noconfirm ATP-mac.spec
-file dist/ATP.app/Contents/MacOS/ATP
+.venv/bin/python -m pip install -r requirements.txt pyinstaller==6.22.3
+./macOS/scripts/build_mac_app.sh
 ```
 
-片库、缓存与续播记录保存在 `~/Library/Application Support/ATP`。更多桌面端与下载契约见 [桌面界面优化文档](docs/桌面界面优化/01技术设计方案.md) 与 [离线下载前端接口契约](docs/离线下载/03前端接口契约.md)。
+片库、缓存与续播记录保存在 `~/Library/Application Support/ATP`。架构与接口文档见 [macOS 原生架构重构方案](docs/macOS原生架构重构/01技术设计方案.md)、[桌面界面优化文档](docs/桌面界面优化/01技术设计方案.md) 与 [离线下载前端接口契约](docs/离线下载/03前端接口契约.md)。
 
 ---
-
-## Windows、Android 和 iPadOS 1.3.0
-
-- Windows 安装器会联网下载依赖，并在本机生成 `ATP.exe`。[下载 Windows 安装器](https://github.com/893268818-cloud/ATP-Open/releases/download/v1.3.0-windows-mobile/ATP-1.3.0-Setup.exe)
-- Android 提供手机和平板使用的测试 APK。[下载 Android APK](https://github.com/893268818-cloud/ATP-Open/releases/download/v1.3.0-windows-mobile/ATP-1.3.0-Android.apk)
-- iPadOS 提供 Xcode 工程和构建说明。安装到实体 iPad 需要 Apple 签名。[iPadOS 工程和构建说明](https://github.com/893268818-cloud/ATP-Open/blob/windows-mobile-1.3.0/mobile/README.md#ipados)
-
-[发布说明和完整源码](https://github.com/893268818-cloud/ATP-Open/releases/tag/v1.3.0-windows-mobile)
 
 ## Apple TV
 

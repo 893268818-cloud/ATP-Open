@@ -5,10 +5,21 @@ from functools import lru_cache
 
 from media_catalog import normalized
 
-try:
-    from pypinyin import lazy_pinyin
-except ImportError:
-    lazy_pinyin = None
+_lazy_pinyin = None
+_lazy_pinyin_checked = False
+
+
+def _get_lazy_pinyin():
+    """按需延迟加载 pypinyin，避免服务启动时预先把词典读入内存。"""
+    global _lazy_pinyin, _lazy_pinyin_checked
+    if not _lazy_pinyin_checked:
+        _lazy_pinyin_checked = True
+        try:
+            from pypinyin import lazy_pinyin as fn
+            _lazy_pinyin = fn
+        except ImportError:
+            _lazy_pinyin = None
+    return _lazy_pinyin
 
 
 HAN_TITLE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff〇]+")
@@ -20,9 +31,10 @@ def compact_title(value: str) -> str:
 
 @lru_cache(maxsize=4096)
 def phonetic_units(value: str) -> tuple[str, ...]:
-    if lazy_pinyin is None:
+    fn = _get_lazy_pinyin()
+    if fn is None:
         return ()
-    syllables = lazy_pinyin(value, errors=list)
+    syllables = fn(value, errors=list)
     cleaned = (re.sub(r"[^0-9a-z]", "", normalized(syllable)) for syllable in syllables)
     return tuple(filter(None, cleaned))
 

@@ -1416,15 +1416,21 @@ class DesktopWindow(PlayerWindow):
                 return item.progress_key == current.progress_key
             return bool(label) and not item.progress_key and normalized(item.episode) == label
 
-        if sum(matches(item) for item in self.online_line.episodes) != 1:
+        single_episode = len(self.online_line.episodes) == 1
+        exact_unique = sum(matches(item) for item in self.online_line.episodes) == 1
+        if not (single_episode or exact_unique):
             return []
         choices = []
         for line in self.online_details.lines:
             if line.id == self.online_line.id:
                 continue
-            indices = [index for index, item in enumerate(line.episodes) if matches(item)]
-            if len(indices) == 1:
-                choices.append((line, indices[0]))
+            if exact_unique:
+                indices = [index for index, item in enumerate(line.episodes) if matches(item)]
+                if len(indices) == 1:
+                    choices.append((line, indices[0]))
+                    continue
+            if single_episode and len(line.episodes) == 1:
+                choices.append((line, 0))
         return choices
 
     def _failed(self, message: str, can_switch: bool = False):
