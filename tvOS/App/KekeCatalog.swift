@@ -37,6 +37,13 @@ actor KekeCatalog {
     }
 
     /// 和 Mac 一样读取片源首页热播分组，短剧使用它自己的频道榜单。
+    func hotTitlesForSearch() async -> [CatalogTitle] {
+        async let movies = hotShelf(for: .movies)
+        async let series = hotShelf(for: .series)
+        var seen: Set<Int> = []
+        return Array((await movies + series).filter { seen.insert($0.id).inserted }.prefix(12))
+    }
+
     private func hotShelf(for channel: Channel) async -> [CatalogTitle] {
         let url = channel == .shorts ? Self.base.appending(path: "channel/6.html") : Self.base
         let cached = hotShelves[url]
@@ -57,13 +64,16 @@ actor KekeCatalog {
     func search(_ query: String) async throws -> [CatalogTitle] {
         restoreIndex()
         let keyword = searchIndex.onlineQuery(query)
+        let wantsEnglish = SearchShortcut.prefersEnglish(query)
         let romanized = TitleSearchIndex.isRomanized(query)
         let cachedMatches = indexedMatches(query)
+
+        async let supplementalTask = EnglishSourceCatalog.shared.search(query, canonicalKeyword: keyword)
+
         var online: [CatalogTitle] = []
         var onlineError: (any Error)?
         do {
-            online = try await onlineSearch(keyword)
-            remember(online)
+            online = try await onlineSearch(keyword, supplement: true)
             if SearchShortcut.favorites.contains(where: { $0.title == keyword }) {
                 online = online.filter { Self.namesMatch($0.name, keyword: keyword) }
             }
@@ -71,17 +81,23 @@ actor KekeCatalog {
             try Task.checkCancellation()
             onlineError = error
         }
+
+        let supplemental = await supplementalTask
+        try Task.checkCancellation()
+
+        let mergedOnline = Self.mergeCatalogTitles(online, supplemental: supplemental, preferEnglish: wantsEnglish)
+        remember(mergedOnline)
+
         if romanized {
-            var seen: Set<Int> = []
-            let combined = (searchIndex.matches(query) + online)
-                .filter { seen.insert($0.id).inserted }
-            if !combined.isEmpty { return combined }
+            let combined = Self.mergeCatalogTitles(mergedOnline, supplemental: searchIndex.matches(query), preferEnglish: wantsEnglish)
+            if !combined.isEmpty {
+                return SearchResultSorter.sort(combined, query: keyword, preferEnglish: wantsEnglish)
+            }
         }
-        let matchingNames = online.filter { Self.namesMatch($0.name, keyword: keyword) }
-        var seen: Set<Int> = []
-        let combined = (matchingNames + cachedMatches + online).filter { seen.insert($0.id).inserted }
+        let matchingNames = mergedOnline.filter { Self.namesMatch($0.name, keyword: keyword) }
+        let combined = Self.mergeCatalogTitles(matchingNames + mergedOnline, supplemental: cachedMatches, preferEnglish: wantsEnglish)
         if combined.isEmpty, let onlineError { throw onlineError }
-        return combined
+        return SearchResultSorter.sort(combined, query: keyword, preferEnglish: wantsEnglish)
     }
 
     func indexedMatches(_ query: String) -> [CatalogTitle] {
@@ -104,36 +120,65 @@ actor KekeCatalog {
 
     private static func namesMatch(_ name: String, keyword: String) -> Bool {
         let text = SearchTitleKey.compact(name)
-        return ([keyword] + SearchShortcut.names(for: keyword)).contains { text.contains(SearchTitleKey.compact($0)) }
+        let base = SearchShortcut.strippedBaseQuery(keyword)
+        let candidates = ([base, keyword] + SearchShortcut.names(for: base) + SearchShortcut.names(for: keyword))
+            .map(SearchTitleKey.compact)
+            .filter { !$0.isEmpty }
+        if candidates.contains(where: { text.contains($0) }) {
+            return true
+        }
+        let tokens = base.split(whereSeparator: \.isWhitespace).map { SearchTitleKey.compact(String($0)) }.filter { !$0.isEmpty }
+        return tokens.count > 1 && tokens.allSatisfy { text.contains($0) }
     }
 
     private func onlineSearch(_ query: String, supplement: Bool = true) async throws -> [CatalogTitle] {
         var token: String?
-        func fetch(_ keyword: String) async throws -> [CatalogTitle] {
-            if let cached = recentSearches[keyword], Date.now.timeIntervalSince(cached.time) < 240 {
+        let maxPages = supplement ? 3 : 1
+
+        func fetch(_ keyword: String, pageLimit: Int) async throws -> [CatalogTitle] {
+            let cacheKey = "\(keyword)|p\(pageLimit)"
+            if let cached = recentSearches[cacheKey], Date.now.timeIntervalSince(cached.time) < 240 {
                 return cached.titles
             }
             if token == nil {
                 token = try await document(Self.base).query("//input[@name='t' and @type='hidden']").first?.attribute("value")
             }
             guard let token, !token.isEmpty else { throw CatalogError.unexpectedPage }
-            var address = URLComponents(url: Self.base, resolvingAgainstBaseURL: false)!
-            address.path = "/search"
-            address.queryItems = [URLQueryItem(name: "k", value: keyword), URLQueryItem(name: "t", value: token)]
-            let titles = try Self.parseSearch(await document(address.url!))
-            try Task.checkCancellation()
+            var collected: [CatalogTitle] = []
+            var seen: Set<Int> = []
+            var nextURL: URL? = Self.searchURL(keyword: keyword, token: token)
+            var pageNumber = 0
+
+            while let pageURL = nextURL, pageNumber < pageLimit {
+                pageNumber += 1
+                let parsed: (titles: [CatalogTitle], nextPage: URL?)
+                do {
+                    parsed = try Self.parseSearchPage(await document(pageURL))
+                } catch {
+                    if pageNumber == 1 { throw error }
+                    break
+                }
+                try Task.checkCancellation()
+                let fresh = parsed.titles.filter { seen.insert($0.id).inserted }
+                collected.append(contentsOf: fresh)
+                if pageNumber >= 2 && !fresh.contains(where: { Self.namesMatch($0.name, keyword: keyword) }) {
+                    break
+                }
+                nextURL = fresh.isEmpty ? nil : parsed.nextPage
+            }
+
             if recentSearches.count >= 48, let oldest = recentSearches.min(by: { $0.value.time < $1.value.time }) {
                 recentSearches.removeValue(forKey: oldest.key)
             }
-            recentSearches[keyword] = (titles, .now)
-            return titles
+            recentSearches[cacheKey] = (collected, .now)
+            return collected
         }
 
         let suffix = supplement ? Self.supplementalQuery(for: query) : nil
         let results: [CatalogTitle]
         let originalUnavailable: Bool
         do {
-            results = try await fetch(query)
+            results = try await fetch(query, pageLimit: maxPages)
             originalUnavailable = false
         } catch CatalogError.unavailable where suffix != nil {
             results = []
@@ -143,7 +188,7 @@ actor KekeCatalog {
             return results
         }
         do {
-            let supplemental = try await fetch(suffix).filter { Self.namesMatch($0.name, keyword: query) }
+            let supplemental = try await fetch(suffix, pageLimit: 1).filter { Self.namesMatch($0.name, keyword: query) }
             return supplemental + results
         } catch {
             if originalUnavailable { throw error }
@@ -161,9 +206,11 @@ actor KekeCatalog {
     private func restoreIndex() {
         guard !restoredSearchIndex else { return }
         restoredSearchIndex = true
-        guard let data = try? Data(contentsOf: Self.indexFile),
-              let titles = try? JSONDecoder().decode([CatalogTitle].self, from: data) else { return }
-        _ = searchIndex.insert(titles)
+        if let data = try? Data(contentsOf: Self.indexFile),
+           let titles = try? JSONDecoder().decode([CatalogTitle].self, from: data) {
+            _ = searchIndex.insert(titles)
+        }
+        _ = searchIndex.insert(EnglishSourceCatalog.archiveEntries.map { $0.asCatalogTitle() })
     }
 
     private func remember(_ titles: [CatalogTitle]) {
@@ -213,15 +260,78 @@ actor KekeCatalog {
     }
 
     func detail(_ title: CatalogTitle) async throws -> CatalogDetail {
-        let address = Self.base.appendingPathComponent("detail/\(title.id).html")
-        return try Self.parseDetail(await document(address), titleID: title.id)
+        let refs = title.resolvedSources
+        if refs.count == 1, refs[0].source == .keke {
+            let workID = Int(refs[0].remoteID) ?? title.id
+            let address = Self.base.appendingPathComponent("detail/\(workID).html")
+            return try Self.parseDetail(await document(address), titleID: workID)
+        }
+
+        let fetched = await withTaskGroup(of: (index: Int, source: MediaSource, result: Result<CatalogDetail, any Error>).self) { group in
+            for (index, ref) in refs.enumerated() {
+                group.addTask {
+                    do {
+                        let loaded: CatalogDetail
+                        if ref.source == .keke {
+                            let workID = Int(ref.remoteID) ?? title.id
+                            let address = Self.base.appendingPathComponent("detail/\(workID).html")
+                            loaded = try Self.parseDetail(await self.document(address), titleID: workID)
+                        } else {
+                            loaded = try await EnglishSourceCatalog.shared.detail(for: ref)
+                        }
+                        return (index, ref.source, .success(loaded))
+                    } catch {
+                        return (index, ref.source, .failure(error))
+                    }
+                }
+            }
+            var collected: [(index: Int, source: MediaSource, result: Result<CatalogDetail, any Error>)] = []
+            for await item in group {
+                collected.append(item)
+            }
+            return collected.sorted { lhs, rhs in
+                // 直连流线路优先于需二次解析网页的线路，缩短自动选线耗时。
+                if lhs.source.isDirectStream != rhs.source.isDirectStream {
+                    return lhs.source.isDirectStream
+                }
+                return lhs.index < rhs.index
+            }
+        }
+
+        var firstError: (any Error)?
+        var synopsis = ""
+        var tags: [String] = []
+        var seenTags: Set<String> = []
+        var lines: [PlaybackLine] = []
+        for item in fetched {
+            switch item.result {
+            case .success(let detail):
+                if synopsis.isEmpty && !detail.synopsis.isEmpty { synopsis = detail.synopsis }
+                for tag in detail.tags where seenTags.insert(tag).inserted {
+                    tags.append(tag)
+                }
+                for line in detail.lines {
+                    lines.append(PlaybackLine(id: lines.count, name: line.name, episodes: line.episodes))
+                }
+            case .failure(let error):
+                if firstError == nil { firstError = error }
+            }
+        }
+        if lines.isEmpty && synopsis.isEmpty && tags.isEmpty {
+            throw firstError ?? CatalogError.unavailable
+        }
+        return CatalogDetail(synopsis: synopsis, tags: tags, lines: lines)
     }
 
     func media(_ episode: Episode) async throws -> URL {
-        guard Self.isSource(episode.id),
-              Self.episodePath(episode.id.path) != nil else { throw CatalogError.noPlayableAddress }
-        let data = try await response(episode.id)
-        return try Self.parseMedia(data)
+        if Self.isSource(episode.id), Self.episodePath(episode.id.path) != nil {
+            let data = try await response(episode.id)
+            return try Self.parseMedia(data)
+        }
+        if EnglishSourceCatalog.isDirectMediaURL(episode.id) {
+            return episode.id
+        }
+        throw CatalogError.noPlayableAddress
     }
 
     private func document(_ url: URL, timeout: TimeInterval? = nil) async throws -> HTMLDocument {
@@ -306,6 +416,76 @@ extension KekeCatalog {
     static func parseSearch(_ document: HTMLDocument) -> [CatalogTitle] {
         let nodes = document.query("//a[\(HTMLDocument.hasClass("search-result-item"))]")
         return uniqueTitles(nodes, titleClass: "title", subtitleClass: "tags")
+    }
+
+    static func searchURL(keyword: String, token: String) -> URL {
+        var address = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        address.path = "/search"
+        address.queryItems = [URLQueryItem(name: "k", value: keyword), URLQueryItem(name: "t", value: token)]
+        // URLQueryItem 保留 RFC 3986 里的 `+`，但服务端按表单解码会将其当成空格，导致含 `+` 的 base64 令牌返回 403。
+        address.percentEncodedQuery = address.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return address.url!
+    }
+
+    static func parseSearchPage(_ document: HTMLDocument) -> (titles: [CatalogTitle], nextPage: URL?) {
+        let titles = parseSearch(document)
+        let nextHref = document.query("//a[\(HTMLDocument.hasClass("page-item-next"))]").first?.attribute("href") ?? ""
+        let nextPage = sourceURL(nextHref).flatMap { $0.path == "/search" ? $0 : nil }
+        return (titles, nextPage)
+    }
+
+    /// 合并主源与补充英文源：同季英文版去重为单张海报并汇总多条来源，Archive 条目可复用同季竖版海报。
+    static func mergeCatalogTitles(_ primary: [CatalogTitle], supplemental: [CatalogTitle], preferEnglish: Bool) -> [CatalogTitle] {
+        var merged: [CatalogTitle] = []
+        var seenIDs: Set<Int> = []
+        var englishIndexByKey: [String: Int] = [:]
+        var seasonPosters: [String: URL] = [:]
+
+        for item in primary where seenIDs.insert(item.id).inserted {
+            if let poster = item.poster {
+                let baseKey = CatalogTitle.normalizedEnglishMergeKey(item.name)
+                if !baseKey.isEmpty, seasonPosters[baseKey] == nil {
+                    seasonPosters[baseKey] = poster
+                }
+            }
+            if let mergeKey = item.englishMergeKey, let existingIndex = englishIndexByKey[mergeKey] {
+                merged[existingIndex] = merged[existingIndex].merging(with: item)
+            } else {
+                let index = merged.count
+                merged.append(item)
+                if let mergeKey = item.englishMergeKey {
+                    englishIndexByKey[mergeKey] = index
+                }
+            }
+        }
+
+        for rawExtra in supplemental {
+            var extra = rawExtra
+            if extra.resolvedSources.first?.source == .archive,
+               let mergeKey = extra.englishMergeKey,
+               let verticalPoster = seasonPosters[mergeKey] {
+                extra = CatalogTitle(
+                    id: extra.id, name: extra.name, poster: verticalPoster,
+                    subtitle: extra.subtitle, rating: extra.rating, sources: extra.sources
+                )
+            }
+            if let mergeKey = extra.englishMergeKey, let existingIndex = englishIndexByKey[mergeKey] {
+                merged[existingIndex] = merged[existingIndex].merging(with: extra)
+            } else if seenIDs.insert(extra.id).inserted {
+                let index = merged.count
+                merged.append(extra)
+                if let mergeKey = extra.englishMergeKey {
+                    englishIndexByKey[mergeKey] = index
+                }
+            }
+        }
+
+        return prioritizeEnglishIfNeeded(merged, preferEnglish: preferEnglish)
+    }
+
+    static func prioritizeEnglishIfNeeded(_ titles: [CatalogTitle], preferEnglish: Bool) -> [CatalogTitle] {
+        guard preferEnglish else { return titles }
+        return titles.filter(\.isEnglishEdition) + titles.filter { !$0.isEnglishEdition }
     }
 
     /// 只取 Mac 使用的分组，并保留片源页面上的影片顺序。

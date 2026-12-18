@@ -9,7 +9,9 @@
 /* Begin PBXBuildFile section */
 		44F849851D4061CD1A418001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 44F849851D4061CD1A418002 /* Assets.xcassets */; };
 		44F849851D4061CD1A418004 /* PinyinCharacters.json in Resources */ = {isa = PBXBuildFile; fileRef = 44F849851D4061CD1A418005 /* PinyinCharacters.json */; };
+		AA2000010000000000000019 /* NotoSansSC-Medium.otf in Resources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000019 /* NotoSansSC-Medium.otf */; };
 		44F849851D4061CD1A418006 /* TitleSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44F849851D4061CD1A418007 /* TitleSearch.swift */; };
+		44F849851D4061CD1A418008 /* EnglishSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44F849851D4061CD1A418009 /* EnglishSources.swift */; };
 		4550A1A324947E72DCA2EFE7 /* DetailScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05DA224389AB3C792427AE39 /* DetailScreen.swift */; };
 		5A44BC15E15DBD8704CF8895 /* ATPTVApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BD99AFF323AABE096BC0EE2 /* ATPTVApp.swift */; };
 		750BD6E52BE2B66BCA6D6FE9 /* CatalogViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DE038E196C194A2FE431435 /* CatalogViews.swift */; };
@@ -18,6 +20,27 @@
 		D2BA8BF9053A9E43F34EE1E6 /* KekeCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6FE0F13EA57A2F1DAD93094 /* KekeCatalog.swift */; };
 		D9919D0CB3BCF8F052595A4D /* CatalogParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDA200D33059B49ED019D8ED /* CatalogParsingTests.swift */; };
 		FC13A1317F3A7E1F7EDD7AA3 /* PlaybackScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFAD101C9D501115D7125A67 /* PlaybackScreen.swift */; };
+		AA1000010000000000000001 /* AMSMB2 in Frameworks */ = {isa = PBXBuildFile; productRef = AA1000020000000000000001 /* AMSMB2 */; };
+		AA1000010000000000000002 /* MPVKit in Frameworks */ = {isa = PBXBuildFile; productRef = AA1000020000000000000002 /* MPVKit */; };
+		AA1000010000000000000003 /* AMSMB2 in Embed Frameworks */ = {isa = PBXBuildFile; productRef = AA1000020000000000000001 /* AMSMB2 */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		AA2000010000000000000001 /* LocalMediaModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000001 /* LocalMediaModels.swift */; };
+		AA2000010000000000000002 /* LocalLibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000002 /* LocalLibraryStore.swift */; };
+		AA2000010000000000000003 /* NASDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000003 /* NASDiscovery.swift */; };
+		AA2000010000000000000004 /* SMBClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000004 /* SMBClient.swift */; };
+		AA2000010000000000000005 /* MediaNameParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000005 /* MediaNameParser.swift */; };
+		AA2000010000000000000006 /* MetadataScraper.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000006 /* MetadataScraper.swift */; };
+		AA2000010000000000000007 /* LocalLibraryCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000007 /* LocalLibraryCoordinator.swift */; };
+		AA2000010000000000000008 /* SMBStreamingProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000008 /* SMBStreamingProxy.swift */; };
+		AA2000010000000000000009 /* LocalMPVPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000009 /* LocalMPVPlayer.swift */; };
+		AA2000010000000000000010 /* LocalPlaybackScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000010 /* LocalPlaybackScreen.swift */; };
+		AA2000010000000000000011 /* LocalHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000011 /* LocalHomeView.swift */; };
+		AA2000010000000000000012 /* LocalDetailScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000012 /* LocalDetailScreen.swift */; };
+		AA2000010000000000000013 /* LocalSearchAndNASViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000013 /* LocalSearchAndNASViews.swift */; };
+		AA2000010000000000000014 /* LocalLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000014 /* LocalLibraryTests.swift */; };
+		AA2000010000000000000015 /* OnlineCinemaEnhancer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000015 /* OnlineCinemaEnhancer.swift */; };
+		AA2000010000000000000016 /* TVArtworkLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000016 /* TVArtworkLoader.swift */; };
+		AA2000010000000000000017 /* LocalStillExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000017 /* LocalStillExtractor.swift */; };
+		AA2000010000000000000018 /* TVNativeCollectionViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000020000000000000018 /* TVNativeCollectionViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -30,10 +53,25 @@
 		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		AA1000040000000000000002 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				AA1000010000000000000003 /* AMSMB2 in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		44F849851D4061CD1A418002 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		44F849851D4061CD1A418005 /* PinyinCharacters.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = PinyinCharacters.json; sourceTree = "<group>"; };
 		44F849851D4061CD1A418007 /* TitleSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TitleSearch.swift; sourceTree = "<group>"; };
+		44F849851D4061CD1A418009 /* EnglishSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnglishSources.swift; sourceTree = "<group>"; };
 		05DA224389AB3C792427AE39 /* DetailScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailScreen.swift; sourceTree = "<group>"; };
 		1BD99AFF323AABE096BC0EE2 /* ATPTVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ATPTVApp.swift; sourceTree = "<group>"; };
 		7A8A5D8A638CE0B0195AD114 /* HTMLDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTMLDocument.swift; sourceTree = "<group>"; };
@@ -44,7 +82,40 @@
 		CF1E9E423F9283FD5D2B5C77 /* ATPTVTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ATPTVTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		CFAD101C9D501115D7125A67 /* PlaybackScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackScreen.swift; sourceTree = "<group>"; };
 		DDA200D33059B49ED019D8ED /* CatalogParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogParsingTests.swift; sourceTree = "<group>"; };
+		AA1000030000000000000001 /* ATP-TV.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "ATP-TV.xcconfig"; sourceTree = "<group>"; };
+		AA1000030000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA2000020000000000000001 /* LocalMediaModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalMediaModels.swift; sourceTree = "<group>"; };
+		AA2000020000000000000002 /* LocalLibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalLibraryStore.swift; sourceTree = "<group>"; };
+		AA2000020000000000000003 /* NASDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NASDiscovery.swift; sourceTree = "<group>"; };
+		AA2000020000000000000004 /* SMBClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SMBClient.swift; sourceTree = "<group>"; };
+		AA2000020000000000000005 /* MediaNameParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaNameParser.swift; sourceTree = "<group>"; };
+		AA2000020000000000000006 /* MetadataScraper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataScraper.swift; sourceTree = "<group>"; };
+		AA2000020000000000000007 /* LocalLibraryCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalLibraryCoordinator.swift; sourceTree = "<group>"; };
+		AA2000020000000000000008 /* SMBStreamingProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SMBStreamingProxy.swift; sourceTree = "<group>"; };
+		AA2000020000000000000009 /* LocalMPVPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalMPVPlayer.swift; sourceTree = "<group>"; };
+		AA2000020000000000000010 /* LocalPlaybackScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalPlaybackScreen.swift; sourceTree = "<group>"; };
+		AA2000020000000000000011 /* LocalHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalHomeView.swift; sourceTree = "<group>"; };
+		AA2000020000000000000012 /* LocalDetailScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalDetailScreen.swift; sourceTree = "<group>"; };
+		AA2000020000000000000013 /* LocalSearchAndNASViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSearchAndNASViews.swift; sourceTree = "<group>"; };
+		AA2000020000000000000014 /* LocalLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalLibraryTests.swift; sourceTree = "<group>"; };
+		AA2000020000000000000015 /* OnlineCinemaEnhancer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlineCinemaEnhancer.swift; sourceTree = "<group>"; };
+		AA2000020000000000000016 /* TVArtworkLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVArtworkLoader.swift; sourceTree = "<group>"; };
+		AA2000020000000000000017 /* LocalStillExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalStillExtractor.swift; sourceTree = "<group>"; };
+		AA2000020000000000000018 /* TVNativeCollectionViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVNativeCollectionViews.swift; sourceTree = "<group>"; };
+		AA2000020000000000000019 /* NotoSansSC-Medium.otf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "NotoSansSC-Medium.otf"; path = "Resources/SubtitleFonts/NotoSansSC-Medium.otf"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AA1000040000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA1000010000000000000001 /* AMSMB2 in Frameworks */,
+				AA1000010000000000000002 /* MPVKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		23ED6DADAE5C5D16DBE7F398 /* App */ = {
@@ -54,12 +125,31 @@
 				44F849851D4061CD1A418002 /* Assets.xcassets */,
 				44F849851D4061CD1A418005 /* PinyinCharacters.json */,
 				44F849851D4061CD1A418007 /* TitleSearch.swift */,
+				44F849851D4061CD1A418009 /* EnglishSources.swift */,
 				912E3495590A83A22A05F6D6 /* CatalogModels.swift */,
 				7DE038E196C194A2FE431435 /* CatalogViews.swift */,
 				05DA224389AB3C792427AE39 /* DetailScreen.swift */,
 				7A8A5D8A638CE0B0195AD114 /* HTMLDocument.swift */,
 				B6FE0F13EA57A2F1DAD93094 /* KekeCatalog.swift */,
 				CFAD101C9D501115D7125A67 /* PlaybackScreen.swift */,
+				AA1000030000000000000002 /* Info.plist */,
+				AA2000020000000000000001 /* LocalMediaModels.swift */,
+				AA2000020000000000000002 /* LocalLibraryStore.swift */,
+				AA2000020000000000000003 /* NASDiscovery.swift */,
+				AA2000020000000000000004 /* SMBClient.swift */,
+				AA2000020000000000000005 /* MediaNameParser.swift */,
+				AA2000020000000000000006 /* MetadataScraper.swift */,
+				AA2000020000000000000007 /* LocalLibraryCoordinator.swift */,
+				AA2000020000000000000008 /* SMBStreamingProxy.swift */,
+				AA2000020000000000000009 /* LocalMPVPlayer.swift */,
+				AA2000020000000000000010 /* LocalPlaybackScreen.swift */,
+				AA2000020000000000000011 /* LocalHomeView.swift */,
+				AA2000020000000000000012 /* LocalDetailScreen.swift */,
+				AA2000020000000000000013 /* LocalSearchAndNASViews.swift */,
+				AA2000020000000000000015 /* OnlineCinemaEnhancer.swift */,
+				AA2000020000000000000016 /* TVArtworkLoader.swift */,
+				AA2000020000000000000017 /* LocalStillExtractor.swift */,
+				AA2000020000000000000018 /* TVNativeCollectionViews.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -68,6 +158,7 @@
 			isa = PBXGroup;
 			children = (
 				DDA200D33059B49ED019D8ED /* CatalogParsingTests.swift */,
+				AA2000020000000000000014 /* LocalLibraryTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -84,6 +175,8 @@
 		E93E9328CD1E69C7A3FB2FE5 = {
 			isa = PBXGroup;
 			children = (
+				AA1000030000000000000001 /* ATP-TV.xcconfig */,
+				AA2000020000000000000019 /* NotoSansSC-Medium.otf */,
 				23ED6DADAE5C5D16DBE7F398 /* App */,
 				33366BD9E7E1EFCF3BA3316B /* Tests */,
 				DB3386B46C80BD8412153C7D /* Products */,
@@ -98,7 +191,9 @@
 			buildConfigurationList = 169CC131F892E421927E38BE /* Build configuration list for PBXNativeTarget "ATPTV" */;
 			buildPhases = (
 				8CD2C1628A4E1E7F064F32F5 /* Sources */,
+				AA1000040000000000000001 /* Frameworks */,
 				44F849851D4061CD1A418003 /* Resources */,
+				AA1000040000000000000002 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -106,6 +201,8 @@
 			);
 			name = ATPTV;
 			packageProductDependencies = (
+				AA1000020000000000000001 /* AMSMB2 */,
+				AA1000020000000000000002 /* MPVKit */,
 			);
 			productName = ATPTV;
 			productReference = AD386467A5DC8E6E67D021CE /* ATPTV.app */;
@@ -147,6 +244,10 @@
 			);
 			mainGroup = E93E9328CD1E69C7A3FB2FE5;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				AA1000050000000000000001 /* XCRemoteSwiftPackageReference "AMSMB2" */,
+				AA1000050000000000000002 /* XCRemoteSwiftPackageReference "MPVKit" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = DB3386B46C80BD8412153C7D /* Products */;
 			projectDirPath = "";
@@ -165,6 +266,7 @@
 			files = (
 				44F849851D4061CD1A418001 /* Assets.xcassets in Resources */,
 				44F849851D4061CD1A418004 /* PinyinCharacters.json in Resources */,
+				AA2000010000000000000019 /* NotoSansSC-Medium.otf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -179,10 +281,28 @@
 				8276F89034087C5BC74134ED /* CatalogModels.swift in Sources */,
 				750BD6E52BE2B66BCA6D6FE9 /* CatalogViews.swift in Sources */,
 				44F849851D4061CD1A418006 /* TitleSearch.swift in Sources */,
+				44F849851D4061CD1A418008 /* EnglishSources.swift in Sources */,
 				4550A1A324947E72DCA2EFE7 /* DetailScreen.swift in Sources */,
 				91D2623816F08F1D4D548648 /* HTMLDocument.swift in Sources */,
 				D2BA8BF9053A9E43F34EE1E6 /* KekeCatalog.swift in Sources */,
 				FC13A1317F3A7E1F7EDD7AA3 /* PlaybackScreen.swift in Sources */,
+				AA2000010000000000000001 /* LocalMediaModels.swift in Sources */,
+				AA2000010000000000000002 /* LocalLibraryStore.swift in Sources */,
+				AA2000010000000000000003 /* NASDiscovery.swift in Sources */,
+				AA2000010000000000000004 /* SMBClient.swift in Sources */,
+				AA2000010000000000000005 /* MediaNameParser.swift in Sources */,
+				AA2000010000000000000006 /* MetadataScraper.swift in Sources */,
+				AA2000010000000000000007 /* LocalLibraryCoordinator.swift in Sources */,
+				AA2000010000000000000008 /* SMBStreamingProxy.swift in Sources */,
+				AA2000010000000000000009 /* LocalMPVPlayer.swift in Sources */,
+				AA2000010000000000000010 /* LocalPlaybackScreen.swift in Sources */,
+				AA2000010000000000000011 /* LocalHomeView.swift in Sources */,
+				AA2000010000000000000012 /* LocalDetailScreen.swift in Sources */,
+				AA2000010000000000000013 /* LocalSearchAndNASViews.swift in Sources */,
+				AA2000010000000000000015 /* OnlineCinemaEnhancer.swift in Sources */,
+				AA2000010000000000000016 /* TVArtworkLoader.swift in Sources */,
+				AA2000010000000000000017 /* LocalStillExtractor.swift in Sources */,
+				AA2000010000000000000018 /* TVNativeCollectionViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -191,6 +311,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				D9919D0CB3BCF8F052595A4D /* CatalogParsingTests.swift in Sources */,
+				AA2000010000000000000014 /* LocalLibraryTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -207,15 +328,17 @@
 /* Begin XCBuildConfiguration section */
 		3754AAD835A53CDDAF759ED5 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = AA1000030000000000000001 /* ATP-TV.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 39;
+				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ATP;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 1.6.8;
 				PRODUCT_BUNDLE_IDENTIFIER = app.atp.player.tv;
 				SDKROOT = appletvos;
 				TARGETED_DEVICE_FAMILY = 3;
@@ -224,15 +347,17 @@
 		};
 		59F27866953F45B315839697 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = AA1000030000000000000001 /* ATP-TV.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";
-				CURRENT_PROJECT_VERSION = 15;
+				CURRENT_PROJECT_VERSION = 39;
+				INFOPLIST_FILE = App/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = ATP;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 1.6.8;
 				PRODUCT_BUNDLE_IDENTIFIER = app.atp.player.tv;
 				SDKROOT = appletvos;
 				TARGETED_DEVICE_FAMILY = 3;
@@ -427,6 +552,38 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		AA1000050000000000000001 /* XCRemoteSwiftPackageReference "AMSMB2" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/amosavian/AMSMB2.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 4.0.3;
+			};
+		};
+		AA1000050000000000000002 /* XCRemoteSwiftPackageReference "MPVKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/mpvkit/MPVKit.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.1.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AA1000020000000000000001 /* AMSMB2 */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA1000050000000000000001 /* XCRemoteSwiftPackageReference "AMSMB2" */;
+			productName = AMSMB2;
+		};
+		AA1000020000000000000002 /* MPVKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA1000050000000000000002 /* XCRemoteSwiftPackageReference "MPVKit" */;
+			productName = MPVKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 7726B62E6428B9D41F6337EF /* Project object */;
 }

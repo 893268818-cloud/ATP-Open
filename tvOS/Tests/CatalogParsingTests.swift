@@ -198,6 +198,310 @@ final class CatalogParsingTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([PlaybackHistoryEntry].self, from: JSONEncoder().encode(history)), history)
     }
 
+    func testHistoryMergesDifferentEpisodesOfSameSeriesAndLegacyDuplicates() {
+        let seriesA = CatalogTitle(id: 120, name: "剧集第一季", poster: nil, subtitle: "", rating: nil)
+        let seriesB = CatalogTitle(id: 121, name: "剧集第二季", poster: nil, subtitle: "", rating: nil)
+        let ep1 = PlaybackHistoryEntry(
+            title: seriesA,
+            episode: Episode(id: URL(string: "https://www.kkys20.com/play/120-1-1.html")!, name: "第1集"),
+            playedAt: Date(timeIntervalSince1970: 10)
+        )
+        let ep2 = PlaybackHistoryEntry(
+            title: seriesA,
+            episode: Episode(id: URL(string: "https://www.kkys20.com/play/120-1-2.html")!, name: "第2集"),
+            playedAt: Date(timeIntervalSince1970: 30)
+        )
+        let other = PlaybackHistoryEntry(
+            title: seriesB,
+            episode: Episode(id: URL(string: "https://www.kkys20.com/play/121-1-1.html")!, name: "第1集"),
+            playedAt: Date(timeIntervalSince1970: 20)
+        )
+        let ep3 = PlaybackHistoryEntry(
+            title: seriesA,
+            episode: Episode(id: URL(string: "https://www.kkys20.com/play/120-1-3.html")!, name: "第3集"),
+            playedAt: Date(timeIntervalSince1970: 40)
+        )
+
+        // 读取旧版未合并的多集记录时，自动合并同一剧集并保留最新观看集数
+        XCTAssertEqual(PlaybackHistoryEntry.merged([ep1, other, ep2]), [ep2, other])
+
+        // 继续播放同一剧集的新一集时，覆盖同剧记录并排到最前，不影响其他剧集/季
+        XCTAssertEqual(PlaybackHistoryEntry.recording(ep3, in: [ep2, other, ep1]), [ep3, other])
+    }
+
+    func testEnglishTitleDetectionAvoidsFalsePositives() {
+        XCTAssertTrue(CatalogTitle.isEnglishTitle("超级飞侠第一季英文版"))
+        XCTAssertTrue(CatalogTitle.isEnglishTitle("超级飞侠 第七季（英语版）"))
+        XCTAssertTrue(CatalogTitle.isEnglishTitle("海底小纵队第十一季英语"))
+        XCTAssertTrue(CatalogTitle.isEnglishTitle("海底小纵队英语第十一季"))
+        XCTAssertTrue(CatalogTitle.isEnglishTitle("小猪佩奇第一季 英文版"))
+        XCTAssertTrue(CatalogTitle.isEnglishTitle("小马宝莉大电影（原声版）"))
+
+        XCTAssertFalse(CatalogTitle.isEnglishTitle("英语老师"))
+        XCTAssertFalse(CatalogTitle.isEnglishTitle("英文系主任"))
+        XCTAssertFalse(CatalogTitle.isEnglishTitle("小猪佩奇学英语绘本故事"))
+        XCTAssertFalse(CatalogTitle.isEnglishTitle("海底小纵队第十一季国语"))
+        XCTAssertFalse(CatalogTitle.isEnglishTitle("汪汪队立大功第一季 中文配音"))
+    }
+
+    func testSearchPaginationExtractsSameHostNextPageOnly() throws {
+        let searchURL = KekeCatalog.searchURL(keyword: "汪汪队立大功", token: "0fq+Msl/==")
+        XCTAssertTrue(searchURL.absoluteString.contains("t=0fq%2BMsl"))
+        XCTAssertFalse(searchURL.query?.contains("+") == true)
+
+        let valid = KekeCatalog.parseSearchPage(try html("""
+            <a class="search-result-item" href="/detail/202573.html">
+              <div class="title">超级飞侠第一季英文版</div><div class="tags">2015 / 动漫</div>
+            </a>
+            <a class="page-item-next" href="/search?k=%E8%B6%85%E7%BA%A7%E9%A3%9E%E4%BE%A0&amp;page=2&amp;t=tok">下一页</a>
+            """))
+        XCTAssertEqual(valid.titles.map(\.name), ["超级飞侠第一季英文版"])
+        XCTAssertEqual(valid.nextPage?.path, "/search")
+        XCTAssertTrue(valid.nextPage?.query?.contains("page=2") == true)
+
+        let crossHost = KekeCatalog.parseSearchPage(try html("""
+            <a class="page-item-next" href="https://example.test/search?k=a&amp;page=2">下一页</a>
+            """))
+        XCTAssertNil(crossHost.nextPage)
+    }
+
+    func testMacCMSParsingFiltersEnglishAndPrefersHTTPSM3U8() {
+        let json = """
+        {
+          "list": [
+            {
+              "vod_id": "701",
+              "vod_name": "超级飞侠 第七季（英语版）",
+              "vod_pic": "https://img.example.test/sw7.jpg",
+              "vod_remarks": "第20集",
+              "vod_content": "<p>乐迪与伙伴。<br>英文原声。</p>",
+              "vod_year": "2020",
+              "vod_area": "中国大陆",
+              "vod_class": "动漫",
+              "vod_play_from": "gsyun$$$gsm3u8",
+              "vod_play_url": "第1集$https://example.test/web/1#第2集$http://insecure.test/2.m3u8$$$第01集$https://v.gsuus.com/play/ep1/index.m3u8#第02集$https://v.gsuus.com/play/ep2/index.m3u8"
+            },
+            {
+              "vod_id": 702,
+              "vod_name": "超级飞侠 第七季国语",
+              "vod_play_from": "gsm3u8",
+              "vod_play_url": "第01集$https://v.gsuus.com/play/cn/index.m3u8"
+            },
+            {
+              "vod_id": 703,
+              "vod_name": "英语老师",
+              "vod_play_from": "gsm3u8",
+              "vod_play_url": "正片$https://v.gsuus.com/play/teacher/index.m3u8"
+            }
+          ]
+        }
+        """
+        let endpoint = EnglishSourceCatalog.macCMSEndpoints.first { $0.source == .guangsu }!
+        let parsed = EnglishSourceCatalog.parseMacCMSResponse(Data(json.utf8), endpoint: endpoint, requireEnglishTitle: true)
+        XCTAssertEqual(parsed.count, 1)
+        XCTAssertEqual(parsed[0].title.id, 200_000_701)
+        XCTAssertEqual(parsed[0].title.sources, [SourceRef(source: .guangsu, remoteID: "701")])
+        XCTAssertEqual(parsed[0].detail.synopsis, "乐迪与伙伴。\n英文原声。")
+        XCTAssertEqual(parsed[0].detail.lines.count, 1)
+        XCTAssertEqual(parsed[0].detail.lines[0].name, "光速")
+        XCTAssertEqual(parsed[0].detail.lines[0].episodes.map(\.name), ["第01集", "第02集"])
+    }
+
+    func testArchiveMetadataSkipsDerivedMP4SortsNumericallyAndBlocksRestricted() throws {
+        let entryS1 = EnglishSourceCatalog.archiveEntries[0]
+        let okJSON = """
+        {
+          "metadata": {},
+          "files": [
+            { "name": "S01E10 The Narwhal.mp4" },
+            { "name": "S01E02 The Undersea Storm.ia.mp4" },
+            { "name": "S01E02 The Undersea Storm.mp4" },
+            { "name": "S01E01 The Whale Shark.mp4" },
+            { "name": "S02E01 The Colossal Squid.mp4" }
+          ]
+        }
+        """
+        let detail = try EnglishSourceCatalog.parseArchiveMetadata(Data(okJSON.utf8), entry: entryS1)
+        XCTAssertEqual(detail.lines.first?.episodes.map(\.name), [
+            "E01 The Whale Shark",
+            "E02 The Undersea Storm",
+            "E10 The Narwhal"
+        ])
+        XCTAssertEqual(
+            detail.lines.first?.episodes.first?.id.absoluteString,
+            "https://archive.org/download/octonauts-2010-episodes/S01E01%20The%20Whale%20Shark.mp4"
+        )
+
+        let restrictedJSON = """
+        {
+          "metadata": { "access-restricted-item": "true" },
+          "files": [{ "name": "S01E01 The Whale Shark.mp4" }]
+        }
+        """
+        XCTAssertThrowsError(try EnglishSourceCatalog.parseArchiveMetadata(Data(restrictedJSON.utf8), entry: entryS1)) { error in
+            XCTAssertEqual(error as? CatalogError, .unavailable)
+        }
+    }
+
+    func testCrossSourceDeduplicationMergesLinesAndUpgradesArchivePoster() throws {
+        let verticalPoster = URL(string: "https://vres.jzxjlj.com/vod1/octo1.jpg")!
+        let kekeCN = CatalogTitle(id: 60208, name: "海底小纵队第一季", poster: verticalPoster, subtitle: "50集全", rating: nil)
+        let kekeEN11 = CatalogTitle(id: 343099, name: "海底小纵队第十一季英语", poster: nil, subtitle: "26集", rating: nil)
+        let moduEN11 = CatalogTitle(
+            id: 100_083_764, name: "海底小纵队英语第十一季", poster: nil, subtitle: "26集 · 魔都", rating: nil,
+            sources: [SourceRef(source: .modu, remoteID: "83764")]
+        )
+        let guangsuSW7 = CatalogTitle(
+            id: 200_000_010, name: "超级飞侠 第七季（英语版）", poster: nil, subtitle: "20集 · 光速", rating: nil,
+            sources: [SourceRef(source: .guangsu, remoteID: "10")]
+        )
+        let suboSW7 = CatalogTitle(
+            id: 300_000_020, name: "超级飞侠 第七季（英语版）", poster: nil, subtitle: "20集 · 速播", rating: nil,
+            sources: [SourceRef(source: .subo, remoteID: "20")]
+        )
+        let archiveS1 = EnglishSourceCatalog.archiveEntries[0].asCatalogTitle()
+
+        let merged = KekeCatalog.mergeCatalogTitles(
+            [kekeCN, kekeEN11],
+            supplemental: [archiveS1, moduEN11, guangsuSW7, suboSW7],
+            preferEnglish: true
+        )
+        // 英文优先排前面，且 S11 合并为 1 条、SW7 合并为 1 条，共 4 条。
+        XCTAssertEqual(merged.count, 4)
+        XCTAssertEqual(merged.last?.id, 60208)
+
+        let merged11 = try XCTUnwrap(merged.first { $0.id == 343099 })
+        XCTAssertEqual(merged11.resolvedSources, [
+            SourceRef(source: .keke, remoteID: "343099"),
+            SourceRef(source: .modu, remoteID: "83764")
+        ])
+
+        let mergedSW7 = try XCTUnwrap(merged.first { $0.id == 200_000_010 })
+        XCTAssertEqual(mergedSW7.resolvedSources, [
+            SourceRef(source: .guangsu, remoteID: "10"),
+            SourceRef(source: .subo, remoteID: "20")
+        ])
+
+        let mergedArchiveS1 = try XCTUnwrap(merged.first { $0.id == archiveS1.id })
+        XCTAssertEqual(mergedArchiveS1.poster, verticalPoster)
+
+        // 旧缓存中独立入库的补充源条目，被主源同季英文条目覆盖后不得重复出现。
+        var index = TitleSearchIndex()
+        XCTAssertTrue(index.insert([moduEN11]))
+        XCTAssertTrue(index.insert([merged11]))
+        XCTAssertEqual(index.matches("海底小纵队").map(\.id), [343099])
+    }
+
+    func testLegacyCatalogTitleJSONDecodesWithoutSourcesAndEnglishQueriesWork() throws {
+        let legacyJSON = #"{"id":343099,"name":"海底小纵队第十一季英语","subtitle":"26集"}"#
+        let decoded = try JSONDecoder().decode(CatalogTitle.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.resolvedSources, [SourceRef(source: .keke, remoteID: "343099")])
+        XCTAssertTrue(decoded.isEnglishEdition)
+
+        let index = TitleSearchIndex()
+        XCTAssertEqual(index.onlineQuery("Super Wings"), "超级飞侠")
+        XCTAssertTrue(SearchShortcut.prefersEnglish("Super Wings"))
+        XCTAssertEqual(index.onlineQuery("Octonauts"), "海底小纵队")
+        XCTAssertTrue(SearchShortcut.prefersEnglish("Octonauts"))
+        XCTAssertEqual(index.onlineQuery("超级飞侠 英文"), "超级飞侠")
+        XCTAssertTrue(SearchShortcut.prefersEnglish("超级飞侠 英文"))
+        XCTAssertEqual(index.onlineQuery("PAW Patrol"), "汪汪队立大功")
+        XCTAssertEqual(index.onlineQuery("wwd"), "汪汪队立大功")
+        XCTAssertEqual(index.onlineQuery("xlgcd"), "汪汪队之小砾与工程家族")
+    }
+
+    func testSearchResultSorterOrdersSeasonsMoviesSpecialsAndSpinOffs() {
+        let scrambled: [CatalogTitle] = [
+            CatalogTitle(id: 10, name: "汪汪队立大功 第十季", poster: nil, subtitle: "2023", rating: nil),
+            CatalogTitle(id: 20, name: "汪汪队之小砾与工程家族 第二季", poster: nil, subtitle: "2024", rating: nil),
+            CatalogTitle(id: 30, name: "汪汪队立大功大电影2：超能大冒险", poster: nil, subtitle: "2023", rating: nil),
+            CatalogTitle(id: 2, name: "汪汪队立大功 第二季", poster: nil, subtitle: "2014", rating: nil),
+            CatalogTitle(id: 40, name: "汪汪队立大功特别篇：威力狗", poster: nil, subtitle: "2018", rating: nil),
+            CatalogTitle(id: 11, name: "汪汪队立大功 第11季", poster: nil, subtitle: "2024", rating: nil),
+            CatalogTitle(id: 21, name: "汪汪队之小砾与工程家族 第一季", poster: nil, subtitle: "2023", rating: nil),
+            CatalogTitle(id: 6, name: "汪汪队立大功 第六季 威力狗", poster: nil, subtitle: "2019", rating: nil),
+            CatalogTitle(id: 31, name: "汪汪队立大功大电影", poster: nil, subtitle: "2021", rating: nil),
+            CatalogTitle(id: 101, name: "汪汪队立大功 第二季 英文版", poster: nil, subtitle: "2014", rating: nil),
+            CatalogTitle(id: 1, name: "汪汪队立大功 第一季", poster: nil, subtitle: "2013", rating: nil),
+            CatalogTitle(id: 100, name: "汪汪队立大功 第一季 英文版", poster: nil, subtitle: "2013", rating: nil),
+            CatalogTitle(id: 50, name: "汪汪队立大功之救援骑士", poster: nil, subtitle: "2021", rating: nil)
+        ]
+
+        let sortedCN = SearchResultSorter.sort(scrambled, query: "汪汪队立大功", preferEnglish: false)
+        XCTAssertEqual(sortedCN.map(\.name), [
+            "汪汪队立大功 第一季",
+            "汪汪队立大功 第二季",
+            "汪汪队立大功 第六季 威力狗",
+            "汪汪队立大功 第十季",
+            "汪汪队立大功 第11季",
+            "汪汪队立大功 第一季 英文版",
+            "汪汪队立大功 第二季 英文版",
+            "汪汪队立大功大电影",
+            "汪汪队立大功大电影2：超能大冒险",
+            "汪汪队立大功特别篇：威力狗",
+            "汪汪队之小砾与工程家族 第一季",
+            "汪汪队之小砾与工程家族 第二季",
+            "汪汪队立大功之救援骑士"
+        ])
+
+        // 明确搜英文时，英文版整组优先且内部同样按第1季→第2季顺序排好。
+        let sortedEN = SearchResultSorter.sort(scrambled, query: "PAW Patrol", preferEnglish: true)
+        XCTAssertEqual(Array(sortedEN.prefix(2)).map(\.name), [
+            "汪汪队立大功 第一季 英文版",
+            "汪汪队立大功 第二季 英文版"
+        ])
+        XCTAssertEqual(sortedEN[2].name, "汪汪队立大功 第一季")
+
+        // 直接搜衍生剧本身（「小砾工程队」）时，衍生剧应升为主系列按第1季→第2季排在最前。
+        let sortedSpinOffQuery = SearchResultSorter.sort(scrambled, query: "汪汪队之小砾与工程家族", preferEnglish: false)
+        XCTAssertEqual(Array(sortedSpinOffQuery.prefix(2)).map(\.name), [
+            "汪汪队之小砾与工程家族 第一季",
+            "汪汪队之小砾与工程家族 第二季"
+        ])
+    }
+
+    func testSearchResultSorterHandlesSubtitledSeasonsAndSequelNumbers() {
+        let superWings: [CatalogTitle] = [
+            CatalogTitle(id: 18, name: "超级飞侠18无限合体", poster: nil, subtitle: "", rating: nil),
+            CatalogTitle(id: 12, name: "超级飞侠 第十二季：电能超级飞侠", poster: nil, subtitle: "", rating: nil),
+            CatalogTitle(id: 2, name: "超级飞侠2", poster: nil, subtitle: "", rating: nil),
+            CatalogTitle(id: 17, name: "超级飞侠17史前大救援", poster: nil, subtitle: "", rating: nil),
+            CatalogTitle(id: 10, name: "超级飞侠10：超级宠物", poster: nil, subtitle: "", rating: nil),
+            CatalogTitle(id: 20, name: "超级飞侠20之星核危机下", poster: nil, subtitle: "", rating: nil),
+            CatalogTitle(id: 1, name: "超级飞侠 第一季", poster: nil, subtitle: "", rating: nil),
+            CatalogTitle(id: 99, name: "超级飞侠大电影：乐迪加速", poster: nil, subtitle: "", rating: nil),
+            CatalogTitle(id: 9, name: "超级飞侠 第九季", poster: nil, subtitle: "", rating: nil)
+        ]
+        let sorted = SearchResultSorter.sort(superWings, query: "超级飞侠", preferEnglish: false)
+        XCTAssertEqual(sorted.map(\.name), [
+            "超级飞侠 第一季",
+            "超级飞侠2",
+            "超级飞侠 第九季",
+            "超级飞侠10：超级宠物",
+            "超级飞侠 第十二季：电能超级飞侠",
+            "超级飞侠17史前大救援",
+            "超级飞侠18无限合体",
+            "超级飞侠20之星核危机下",
+            "超级飞侠大电影：乐迪加速"
+        ])
+
+        let octonauts: [CatalogTitle] = [
+            CatalogTitle(id: 5, name: "海底小纵队：登陆冒险 第二季 英文版", poster: nil, subtitle: "", rating: nil),
+            CatalogTitle(id: 11, name: "海底小纵队英语第十一季", poster: nil, subtitle: "", rating: nil),
+            CatalogTitle(id: 4, name: "海底小纵队：登陆冒险 第一季 英文版", poster: nil, subtitle: "", rating: nil),
+            CatalogTitle(id: 2, name: "海底小纵队 第二季 英文版", poster: nil, subtitle: "", rating: nil),
+            CatalogTitle(id: 1, name: "海底小纵队 第一季 英文版", poster: nil, subtitle: "", rating: nil)
+        ]
+        let sortedOcto = SearchResultSorter.sort(octonauts, query: "海底小纵队", preferEnglish: true)
+        XCTAssertEqual(sortedOcto.map(\.name), [
+            "海底小纵队 第一季 英文版",
+            "海底小纵队 第二季 英文版",
+            "海底小纵队英语第十一季",
+            "海底小纵队：登陆冒险 第一季 英文版",
+            "海底小纵队：登陆冒险 第二季 英文版"
+        ])
+    }
+
     private func html(_ content: String) throws -> HTMLDocument {
         try HTMLDocument(data: Data("<html><body>\(content)</body></html>".utf8))
     }

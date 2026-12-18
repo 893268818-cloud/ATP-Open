@@ -5,37 +5,79 @@ import SwiftUI
 struct PlaybackScreen: View {
     let title: String
     let request: PlaybackRequest
+    var startPosition: Double = 0
     let onStart: () -> Void
+    var onProgress: ((Double, Double) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var playback = TVPlayback()
+
+    @State private var retryCount = 0
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let error = playback.error {
-                VStack(spacing: 22) {
-                    Text(title).font(.title.weight(.bold))
-                    Text(error).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button("返回选集") { dismiss() }
+                VStack(spacing: 24) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 46, weight: .light))
+                        .foregroundStyle(TVTheme.accent)
+                    Text(title)
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(TVTheme.primaryText)
+                    Text(error)
+                        .font(.callout)
+                        .foregroundStyle(TVTheme.secondaryText)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 680)
+                    HStack(spacing: 16) {
+                        Button("重试") { retryCount += 1 }
+                            .buttonStyle(TVPillStyle(primary: true))
+                            .focusEffectDisabled()
+                        Button("返回选集") { dismiss() }
+                            .buttonStyle(TVPillStyle())
+                            .focusEffectDisabled()
+                    }
+                    .padding(.top, 6)
                 }
-                .padding(60)
+                .padding(52)
+                .background(TVTheme.panel, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .strokeBorder(TVTheme.outline, lineWidth: 1)
+                }
             } else {
-                if playback.hasItem {
+                if playback.hasItem && playback.progress == nil {
                     AVKitPlayer(player: playback.player)
                         .ignoresSafeArea()
+                        .transition(.opacity)
                 }
                 if let message = playback.progress {
-                    ProgressView(message)
-                        .padding(32)
-                        .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 22))
-                        .allowsHitTesting(false)
+                    HStack(spacing: 18) {
+                        ProgressView()
+                            .tint(TVTheme.accent)
+                        Text(message)
+                            .font(.system(size: 26, weight: .medium))
+                            .foregroundStyle(TVTheme.primaryText)
+                    }
+                    .padding(.horizontal, 34)
+                    .padding(.vertical, 22)
+                    .background(TVTheme.panel.opacity(0.95), in: Capsule(style: .continuous))
+                    .overlay {
+                        Capsule(style: .continuous).strokeBorder(TVTheme.outline, lineWidth: 1)
+                    }
+                    .shadow(color: .black.opacity(0.6), radius: 24, y: 10)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
             }
         }
+        .animation(.easeOut(duration: 0.2), value: playback.progress == nil)
         .onExitCommand { dismiss() }
-        .task { await playback.open(request, title: title, onStart: onStart) }
-        .onDisappear { playback.stop() }
+        .task(id: retryCount) {
+            await playback.open(request, title: title, startPosition: startPosition, onStart: onStart, onProgress: onProgress)
+        }
+        .onDisappear { playback.stop(onProgress: onProgress) }
     }
 }
 
@@ -80,12 +122,20 @@ private final class TVPlayback: ObservableObject {
     private var stopped = false
     private var recordedStart = false
 
-    func open(_ request: PlaybackRequest, title: String, onStart: () -> Void) async {
+    func open(
+        _ request: PlaybackRequest,
+        title: String,
+        startPosition: Double = 0,
+        onStart: () -> Void,
+        onProgress: ((Double, Double) -> Void)? = nil
+    ) async {
         stopped = false
         recordedStart = false
+        error = nil
         var remaining = request.candidates
         var timedOut: [PlaybackCandidate] = []
         var resume: (time: CMTime, duration: Double)?
+        var appliedInitialSeek = startPosition < 5
         var triedMedia: Set<URL> = []
         progress = request.automatic && remaining.count > 1 ? "正在检测播放线路" : "正在打开 \(request.episode.name)"
         while (!remaining.isEmpty || !timedOut.isEmpty) && !stopped && !Task.isCancelled {
@@ -130,13 +180,19 @@ private final class TVPlayback: ObservableObject {
             if let resume, !(await restore(resume, in: stream)) {
                 Self.logger.info("线路无法恢复原进度：\(line, privacy: .public)")
                 continue
+            } else if !appliedInitialSeek {
+                let target = CMTime(seconds: startPosition, preferredTimescale: 600)
+                if await restore((target, .nan), in: stream) {
+                    appliedInitialSeek = true
+                }
             }
             guard !stopped && !Task.isCancelled else { return }
             let playbackTime = player.currentTime().seconds
             Self.logger.info("开始尝试线路：\(line, privacy: .public)，进度 \(playbackTime, privacy: .public) 秒")
             player.play()
 
-            guard await needsFallback(stream, line: line, from: resume?.time ?? .zero, onStart: onStart) else { return }
+            let startMark = resume?.time ?? (appliedInitialSeek && startPosition >= 5 ? CMTime(seconds: startPosition, preferredTimescale: 600) : .zero)
+            guard await needsFallback(stream, line: line, from: startMark, onStart: onStart, onProgress: onProgress) else { return }
             Self.logger.info("线路起播失败或持续缓冲：\(line, privacy: .public)")
             let current = player.currentTime()
             if current.seconds.isFinite && current.seconds > (resume?.time.seconds ?? 0) {
@@ -198,16 +254,26 @@ private final class TVPlayback: ObservableObject {
         }
     }
 
-    private func needsFallback(_ stream: AVPlayerItem, line: String, from start: CMTime, onStart: () -> Void) async -> Bool {
+    private func needsFallback(
+        _ stream: AVPlayerItem,
+        line: String,
+        from start: CMTime,
+        onStart: () -> Void,
+        onProgress: ((Double, Double) -> Void)?
+    ) async -> Bool {
         let clock = ContinuousClock()
         let openedAt = clock.now
         var waitingSince: ContinuousClock.Instant?
+        var lastSavedAt = clock.now
         var started = false
         while !stopped && !Task.isCancelled && player.currentItem === stream {
             if stream.status == .failed || player.error != nil { return true }
             let current = player.currentTime().seconds
             let duration = stream.duration.seconds
-            if started && duration.isFinite && duration > 0 && current >= duration - 0.2 { return false }
+            if started && duration.isFinite && duration > 0 && current >= duration - 0.2 {
+                onProgress?(duration, duration)
+                return false
+            }
             if !started && current > start.seconds + 0.15 {
                 started = true
                 progress = nil
@@ -216,6 +282,11 @@ private final class TVPlayback: ObservableObject {
                     onStart()
                 }
                 Self.logger.info("线路已经出画：\(line, privacy: .public)，进度 \(current, privacy: .public) 秒")
+            }
+            if started && current.isFinite && duration.isFinite && duration > 10,
+               lastSavedAt.duration(to: clock.now) >= .seconds(5) {
+                lastSavedAt = clock.now
+                onProgress?(current, duration)
             }
             if player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
                 if waitingSince == nil { waitingSince = clock.now }
@@ -253,7 +324,14 @@ private final class TVPlayback: ObservableObject {
         return item
     }
 
-    func stop() {
+    func stop(onProgress: ((Double, Double) -> Void)? = nil) {
+        if let item = player.currentItem {
+            let current = player.currentTime().seconds
+            let duration = item.duration.seconds
+            if current.isFinite && duration.isFinite && duration > 10 && current > 1 {
+                onProgress?(current, duration)
+            }
+        }
         stopped = true
         player.pause()
         player.replaceCurrentItem(with: nil)

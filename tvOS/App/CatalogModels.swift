@@ -71,12 +71,177 @@ struct CatalogSelection: Hashable, Sendable {
     var order = CatalogOrder.popular
 }
 
+enum MediaSource: String, Codable, Hashable, Sendable {
+    case keke
+    case modu
+    case guangsu
+    case subo
+    case archive
+
+    var lineLabel: String {
+        switch self {
+        case .keke: "主片源"
+        case .modu: "魔都"
+        case .guangsu: "光速"
+        case .subo: "速播"
+        case .archive: "Archive 原版"
+        }
+    }
+
+    var isDirectStream: Bool {
+        self != .keke
+    }
+}
+
+struct SourceRef: Codable, Hashable, Sendable {
+    let source: MediaSource
+    let remoteID: String
+}
+
 struct CatalogTitle: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let poster: URL?
     let subtitle: String
     let rating: Double?
+    let sources: [SourceRef]
+
+    init(id: Int, name: String, poster: URL?, subtitle: String, rating: Double?, sources: [SourceRef] = []) {
+        self.id = id
+        self.name = name
+        self.poster = poster
+        self.subtitle = subtitle
+        self.rating = rating
+        self.sources = sources
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, poster, subtitle, rating, sources
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(Int.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        poster = try container.decodeIfPresent(URL.self, forKey: .poster)
+        subtitle = try container.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        rating = try container.decodeIfPresent(Double.self, forKey: .rating)
+        sources = try container.decodeIfPresent([SourceRef].self, forKey: .sources) ?? []
+    }
+
+    /// 兼容旧缓存和历史记录：未显式记录 sources 时指向主片源。
+    var resolvedSources: [SourceRef] {
+        sources.isEmpty ? [SourceRef(source: .keke, remoteID: String(id))] : sources
+    }
+
+    var isEnglishEdition: Bool {
+        Self.isEnglishTitle(name)
+    }
+
+    /// 英文版跨源合并键：统一季数写法并剥离语言标记，避免同一季英文版重复展示多张卡片。
+    var englishMergeKey: String? {
+        guard isEnglishEdition else { return nil }
+        return Self.normalizedEnglishMergeKey(name)
+    }
+
+    /// 合并补充来源引用与更完整的海报/副标题，保留主卡片 ID 以稳定焦点与历史记录。
+    func merging(with extra: CatalogTitle) -> CatalogTitle {
+        var combined = resolvedSources
+        for ref in extra.resolvedSources where !combined.contains(ref) {
+            combined.append(ref)
+        }
+        let chosenPoster = poster ?? extra.poster
+        let chosenSubtitle = subtitle.isEmpty ? extra.subtitle : subtitle
+        return CatalogTitle(
+            id: id,
+            name: name,
+            poster: chosenPoster,
+            subtitle: chosenSubtitle,
+            rating: rating ?? extra.rating,
+            sources: combined
+        )
+    }
+
+    /// 仅认定标题明确标注英文/英语/原声且非国语/中文配音的条目，避开“英语老师”“学英语绘本”等误判。
+    static func isEnglishTitle(_ raw: String) -> Bool {
+        let folded = raw.folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !folded.isEmpty else { return false }
+        let excludedDubs = ["国语", "國語", "普通话", "普通話", "中文配音", "中配", "粤语", "粵語", "韩语", "韓語", "日语", "日語"]
+        if excludedDubs.contains(where: { folded.contains($0) }) {
+            return false
+        }
+        let explicitMarkers = ["英文版", "英语版", "英語版", "英配", "原声版", "原聲版", "纯英文", "純英文", "英语原声", "英文原声"]
+        if explicitMarkers.contains(where: { folded.contains($0) }) {
+            return true
+        }
+        if folded.hasSuffix("英语") || folded.hasSuffix("英語") || folded.hasSuffix("英文") || folded.hasSuffix("原声") || folded.hasSuffix("原聲") {
+            return true
+        }
+        if folded.contains("英语第") || folded.contains("英語第") || folded.contains("英文第") {
+            return true
+        }
+        let pattern = #"(?:^|[\s（(\[【·\-/:：])(?:英文|英语|英語|原声|原聲|english)(?:$|[\s）)\]】·\-/:：])"#
+        return folded.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    static func normalizedEnglishMergeKey(_ raw: String) -> String {
+        var text = raw.folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        text = text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
+        // 剥离各种英文/英语/原声修饰词，让“第十一季英语”和“英语第十一季”归并到同一键。
+        let stripPattern = #"(?:纯英文|英语原声|英文原声|英文版|英语版|原声版|英配|英文|英语|原声|english)"#
+        text = text.replacingOccurrences(of: stripPattern, with: "", options: .regularExpression)
+        text = normalizeSeasonTokens(in: text)
+        let compact = text.filter { $0.isLetter || $0.isNumber }
+        return compact.isEmpty ? "" : "\(compact)|en"
+    }
+
+    private static func normalizeSeasonTokens(in input: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: #"第\s*([0-9一二三四五六七八九十百两]+)\s*季|(?:season\s*|s)0*([0-9]{1,2})\b"#, options: .caseInsensitive) else {
+            return input
+        }
+        let nsText = input as NSString
+        var result = input
+        for match in regex.matches(in: input, range: NSRange(location: 0, length: nsText.length)).reversed() {
+            let number: Int?
+            if match.range(at: 1).location != NSNotFound {
+                number = parseSeasonNumber(nsText.substring(with: match.range(at: 1)))
+            } else if match.range(at: 2).location != NSNotFound {
+                number = Int(nsText.substring(with: match.range(at: 2)))
+            } else {
+                number = nil
+            }
+            if let number, number > 0, let range = Range(match.range, in: result) {
+                result.replaceSubrange(range, with: "s\(number)")
+            }
+        }
+        return result
+    }
+
+    private static func parseSeasonNumber(_ token: String) -> Int? {
+        if let digits = Int(token) { return digits }
+        let digits: [Character: Int] = [
+            "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+            "五": 5, "六": 6, "七": 7, "八": 8, "九": 9
+        ]
+        var total = 0
+        var current = 0
+        for ch in token {
+            if let value = digits[ch] {
+                current = value
+            } else if ch == "十" {
+                total += (current == 0 ? 1 : current) * 10
+                current = 0
+            } else if ch == "百" {
+                total += (current == 0 ? 1 : current) * 100
+                current = 0
+            } else {
+                return nil
+            }
+        }
+        let sum = total + current
+        return sum > 0 ? sum : nil
+    }
 }
 
 struct CatalogPage: Sendable {
@@ -159,11 +324,26 @@ struct PlaybackHistoryEntry: Codable, Hashable, Identifiable {
     let episode: Episode
     let playedAt: Date
 
-    var id: String { "\(title.id):\(episode.matchingName)" }
+    var id: String { String(title.id) }
 
-    /// 同一影片的同一集只保留最近一次，线路变化不产生重复条目。
+    /// 同一影片只保留最近观看的一集，切集或换线都不产生重复条目。
     static func recording(_ entry: Self, in history: [Self]) -> [Self] {
-        Array(([entry] + history.filter { $0.id != entry.id }).prefix(60))
+        Array(merged([entry] + history).prefix(60))
+    }
+
+    /// 兼容旧版本已保存的同剧多集记录：按剧集合并，保留最新观看的那一集并按时间倒序排列。
+    static func merged(_ history: [Self]) -> [Self] {
+        var latestByTitle: [Int: Self] = [:]
+        for item in history {
+            if let existing = latestByTitle[item.title.id], existing.playedAt >= item.playedAt {
+                continue
+            }
+            latestByTitle[item.title.id] = item
+        }
+        return latestByTitle.values.sorted { lhs, rhs in
+            if lhs.playedAt != rhs.playedAt { return lhs.playedAt > rhs.playedAt }
+            return lhs.title.id < rhs.title.id
+        }
     }
 }
 

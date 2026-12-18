@@ -10,3 +10,6 @@ __pycache__/
 *.py[cod]
 .DS_Store
 xcuserdata/
+.superpowers/
+.impeccable/
+tvOS/Secrets.xcconfig
