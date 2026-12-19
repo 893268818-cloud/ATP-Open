@@ -84,8 +84,54 @@ MIGRATIONS = [
         VALUES (new.id, new.name, new.original_name, new.pinyin, new.initials, new.overview, new.genres);
     END;
     """,
+    # v2
     """
-    CREATE TABLE recommendation_cache (
+    CREATE TABLE IF NOT EXISTS online_history (
+        work_id       TEXT PRIMARY KEY,
+        name          TEXT NOT NULL,
+        poster        TEXT NOT NULL DEFAULT '',
+        line_id       TEXT NOT NULL DEFAULT '',
+        episode_label TEXT NOT NULL DEFAULT '',
+        progress_key  TEXT NOT NULL DEFAULT '',
+        seconds       REAL NOT NULL,
+        duration      REAL,
+        updated_at    REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS online_history_recent ON online_history(updated_at DESC);
+    """,
+    # v3
+    """
+    CREATE TABLE IF NOT EXISTS online_episode_state (
+        progress_key  TEXT PRIMARY KEY,
+        work_id       TEXT NOT NULL,
+        episode_label TEXT NOT NULL DEFAULT '',
+        seconds       REAL NOT NULL DEFAULT 0,
+        duration      REAL,
+        watched       INTEGER NOT NULL DEFAULT 0,
+        updated_at    REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS online_episode_work ON online_episode_state(work_id, updated_at DESC);
+    """,
+    # v4
+    """
+    CREATE TABLE IF NOT EXISTS favorite (
+        fav_key     TEXT PRIMARY KEY,
+        kind        TEXT NOT NULL CHECK (kind IN ('online', 'local')),
+        work_id     TEXT NOT NULL DEFAULT '',
+        title_id    INTEGER,
+        name        TEXT NOT NULL,
+        poster      TEXT NOT NULL DEFAULT '',
+        status      TEXT NOT NULL DEFAULT '',
+        rating      REAL,
+        line_id     TEXT NOT NULL DEFAULT '',
+        created_at  REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS favorite_recent ON favorite(created_at DESC);
+    """,
+    # v5 — merged from the Windows/mobile line. IF NOT EXISTS makes the migration
+    # safe for databases that already created this table under its old v2 slot.
+    """
+    CREATE TABLE IF NOT EXISTS recommendation_cache (
         category TEXT PRIMARY KEY,
         shelves  TEXT NOT NULL
     );
@@ -124,5 +170,12 @@ class Database:
     @staticmethod
     def _migrate(db: sqlite3.Connection):
         version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 2:
+            # Both development lines used user_version=2 for different schemas.
+            # Detect the former windows-mobile branch and replay the shared v2–v4
+            # migrations idempotently before applying the unified v5 cache table.
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "recommendation_cache" in tables and "online_history" not in tables:
+                version = 1
         for index, script in enumerate(MIGRATIONS[version:], start=version + 1):
             db.executescript(f"BEGIN;{script};PRAGMA user_version={index};COMMIT;")

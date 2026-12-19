@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from media_catalog import keyword_terms, normalized
+from search_sort import local_relevance_key
 from title_match import HAN_TITLE, compact_title, fuzzy_searchable, fuzzy_title_score, phonetic_units
 
 from .indexer import pinyin_keys
@@ -206,7 +207,12 @@ class SearchEngine:
             for h in hits:
                 h.row["sort_name"] = h.row["pinyin"] or normalized(h.row["name"])
             key = SORTS.get(sort)
-            hits.sort(key=(lambda h: key(h.row)) if key else (lambda h: (-h.score, h.row["sort_name"])))
+            if key:
+                hits.sort(key=lambda h: key(h.row))
+            elif terms:
+                hits.sort(key=lambda h: local_relevance_key(h, query))
+            else:
+                hits.sort(key=lambda h: (-h.score, h.row["sort_name"]))
 
             suggestion = ""
             if terms and not hits:
@@ -232,13 +238,42 @@ class SearchEngine:
             "suggestion": suggestion,
         }
 
+    def record_query(self, query: str) -> None:
+        cleaned = " ".join((query or "").split())[:80]
+        if not cleaned:
+            return
+        with self.db.write_lock, self.db.connect() as db:
+            db.execute(
+                """INSERT INTO search_log (query, hits, last_at) VALUES (?, 1, ?)
+                   ON CONFLICT(query) DO UPDATE SET hits = hits + 1, last_at = excluded.last_at""",
+                (cleaned, time.time()),
+            )
+
+    def recent_queries(self, limit: int = 10) -> list[str]:
+        with self.db.connect() as db:
+            return [r[0] for r in db.execute(
+                "SELECT query FROM search_log ORDER BY last_at DESC LIMIT ?", (limit,))]
+
+    def delete_query(self, query: str) -> None:
+        cleaned = " ".join((query or "").split())
+        if not cleaned:
+            return
+        with self.db.write_lock, self.db.connect() as db:
+            db.execute("DELETE FROM search_log WHERE query=?", (cleaned,))
+
+    def clear_queries(self) -> None:
+        with self.db.write_lock, self.db.connect() as db:
+            db.execute("DELETE FROM search_log")
+
     def suggest(self, query: str, limit: int = 8) -> dict:
         terms = keyword_terms(query)
         if not terms:
             with self.db.connect() as db:
+                recent = [r[0] for r in db.execute(
+                    "SELECT query FROM search_log ORDER BY last_at DESC LIMIT 8")]
                 popular = [r[0] for r in db.execute(
                     "SELECT query FROM search_log ORDER BY hits DESC, last_at DESC LIMIT 8")]
-            return {"query": query, "items": [], "popular": popular}
+            return {"query": query, "items": [], "recent": recent, "popular": popular}
         result = self.search(query, limit=limit, log_query=False)
         return {"query": query, "items": result["items"], "total": result["total"],
                 "suggestion": result["suggestion"]}

@@ -1,24 +1,32 @@
 import json
+import logging
 import re
 import ssl
 import time
 from collections import OrderedDict, defaultdict
 from dataclasses import dataclass, replace
 from html.parser import HTMLParser
+from http.client import HTTPException
 from http.cookiejar import CookieJar
-from threading import Lock
-from urllib.error import HTTPError
+from threading import Event, Lock
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlencode, urljoin, urlsplit
-from urllib.request import HTTPCookieProcessor, build_opener
+from urllib.request import HTTPCookieProcessor, OpenerDirector, ProxyHandler, build_opener, getproxies
+
+import httpx
 
 from media_catalog import MediaItem, keyword_terms, normalized
+from search_sort import sort_online_results
 from title_match import HAN_TITLE, compact_title, fuzzy_searchable, fuzzy_title_score
 
 
+log = logging.getLogger("hls.online")
 HOST = "www.kkys20.com"
 BASE_URL = f"https://{HOST}/"
 POSTER_BASE = "https://vres.jzxjlj.com/"
 PAGE_LIMIT = 3_000_000
+REQUEST_TIMEOUT = 10
+RETRY_DELAY = 0.4
 DETAIL_PATH = re.compile(r"/detail/(\d+)\.html")
 CATALOG_PATH = re.compile(
     r"/show/(?P<channel>\d+)-(?P<genre>[^-]*)-(?P<region>[^-]*)-[^-]*-(?P<year>[^-]*)-[^-]*-(?P<page>\d*)\.html"
@@ -247,13 +255,133 @@ class PublicPage(HTMLParser):
             chunks.append(text)
 
 
+class _PooledResponse:
+    def __init__(self, response: httpx.Response):
+        self._response = response
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self._response.close()
+        return False
+
+    def geturl(self) -> str:
+        return str(self._response.url)
+
+    def read(self, limit: int = -1) -> bytes:
+        if limit is None or limit < 0:
+            return self._response.read()
+        chunks = bytearray()
+        for chunk in self._response.iter_bytes():
+            chunks.extend(chunk)
+            if len(chunks) >= limit:
+                return bytes(chunks[:limit])
+        return bytes(chunks)
+
+
+def _root_cause(exc: BaseException) -> BaseException:
+    seen = set()
+    cur = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, (ssl.SSLCertVerificationError, ConnectionRefusedError)):
+            return cur
+        cur = getattr(cur, "__cause__", None) or getattr(cur, "__context__", None) or getattr(cur, "reason", None)
+    return exc
+
+
+class _PooledOpener:
+    """复用长连接（HTTP Keep-Alive + TLS 会话复用）的轻量请求器，消除每次点片重复 TLS 握手开销。"""
+
+    def __init__(self, *, direct: bool = False):
+        self.direct = direct
+        self._client = httpx.Client(
+            timeout=REQUEST_TIMEOUT,
+            follow_redirects=True,
+            trust_env=not direct,
+            headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"},
+            limits=httpx.Limits(max_connections=8, max_keepalive_connections=4, keepalive_expiry=90.0),
+        )
+
+    def open(self, url: str, timeout: float = REQUEST_TIMEOUT):
+        try:
+            req = self._client.build_request(
+                "GET", url,
+                extensions={"timeout": httpx.Timeout(timeout).as_dict()},
+            )
+            response = self._client.send(req, stream=True)
+        except httpx.HTTPError as exc:
+            cause = _root_cause(exc)
+            raise URLError(cause) from exc
+        if response.status_code >= 400:
+            code = response.status_code
+            reason = response.reason_phrase or ""
+            response.close()
+            raise HTTPError(url, code, reason, {}, None)
+        return _PooledResponse(response)
+
+
+_pooled_lock = Lock()
+_pooled_proxy_opener: _PooledOpener | None = None
+_pooled_direct_opener: _PooledOpener | None = None
+
+
+def _shared_opener(*, direct: bool = False) -> _PooledOpener:
+    global _pooled_proxy_opener, _pooled_direct_opener
+    with _pooled_lock:
+        if direct:
+            if _pooled_direct_opener is None:
+                _pooled_direct_opener = _PooledOpener(direct=True)
+            return _pooled_direct_opener
+        if _pooled_proxy_opener is None:
+            _pooled_proxy_opener = _PooledOpener(direct=False)
+        return _pooled_proxy_opener
+
+
+def _https_proxy_configured(opener) -> bool:
+    if isinstance(opener, _PooledOpener):
+        if opener.direct:
+            return False
+        proxies = getproxies()
+        return bool(proxies.get("https") or proxies.get("all"))
+    if not isinstance(opener, OpenerDirector):
+        return False
+    return any(
+        isinstance(handler, ProxyHandler) and (handler.proxies.get("https") or handler.proxies.get("all"))
+        for handler in opener.handlers
+    )
+
+
+def _direct_opener(opener):
+    if isinstance(opener, _PooledOpener):
+        return _shared_opener(direct=True)
+    handlers = [ProxyHandler({})]
+    for handler in getattr(opener, "handlers", ()):
+        if isinstance(handler, HTTPCookieProcessor):
+            handlers.append(HTTPCookieProcessor(handler.cookiejar))
+            break
+    return build_opener(*handlers)
+
+
+def _is_cert_verification_error(exc: BaseException) -> bool:
+    return isinstance(getattr(exc, "reason", exc), ssl.SSLCertVerificationError)
+
+
+def _is_connection_refused(exc: BaseException) -> bool:
+    return isinstance(getattr(exc, "reason", exc), ConnectionRefusedError)
+
+
 def public_page(url: str, opener) -> PublicPage:
     uri = urlsplit(url)
     if uri.scheme != "https" or uri.netloc != HOST:
         raise OnlineCatalogError("在线片源页面地址无效。")
-    for attempt in range(2):
+    has_proxy = _https_proxy_configured(opener)
+    client = opener
+    used_direct = False
+    for attempt in range(3):
         try:
-            with opener.open(url, timeout=6) as response:
+            with client.open(url, timeout=REQUEST_TIMEOUT) as response:
                 target = urlsplit(response.geturl())
                 if target.scheme != "https" or target.netloc != HOST:
                     raise OnlineCatalogError("在线片源页面跳转到了其他站点。")
@@ -261,13 +389,23 @@ def public_page(url: str, opener) -> PublicPage:
             break
         except HTTPError as exc:
             exc.close()
+            log.warning("在线片源 HTTP 错误 (%s, 第 %d 次): %s", url, attempt + 1, exc.code)
             if exc.code == 429:
                 raise OnlineCatalogError("在线片源请求较多，请稍后重试。") from exc
-            if attempt or exc.code not in {408, 500, 502, 503, 504}:
+            if attempt >= 1 or exc.code not in {408, 500, 502, 503, 504}:
                 raise OnlineCatalogError("在线片源网页暂时无法访问。") from exc
-        except OSError as exc:
-            if attempt or isinstance(getattr(exc, "reason", exc), ssl.SSLError):
+            time.sleep(RETRY_DELAY)
+        except (OSError, HTTPException) as exc:
+            log.warning("在线片源连接异常 (%s, 第 %d 次, direct=%s): %r", url, attempt + 1, used_direct, exc)
+            if _is_cert_verification_error(exc):
                 raise OnlineCatalogError("在线片源连接失败，请检查网络后重试。") from exc
+            if has_proxy and not used_direct and (_is_connection_refused(exc) or attempt == 1):
+                client = _direct_opener(opener)
+                used_direct = True
+                continue
+            if used_direct or (not has_proxy and attempt >= 1):
+                raise OnlineCatalogError("在线片源连接失败，请检查网络后重试。") from exc
+            time.sleep(RETRY_DELAY)
     if len(body) > PAGE_LIMIT:
         raise OnlineCatalogError("在线片源返回的页面超出了读取范围。")
     page = PublicPage()
@@ -277,24 +415,48 @@ def public_page(url: str, opener) -> PublicPage:
 
 _catalog_cache = OrderedDict()
 _cache_lock = Lock()
+_inflight: dict[object, list] = {}  # key -> [Event, value, error]
 
 
 def _cached(key, fetch, ttl=60):
-    with _cache_lock:
-        cached = _catalog_cache.get(key)
-        if cached and cached[0] > time.monotonic():
-            _catalog_cache.move_to_end(key)
-            return cached[1]
-        _catalog_cache.pop(key, None)
-
-    value = fetch()
-    if value:
+    while True:
         with _cache_lock:
-            _catalog_cache[key] = (time.monotonic() + ttl, value)
-            _catalog_cache.move_to_end(key)
-            if len(_catalog_cache) > 40:
-                _catalog_cache.popitem(last=False)
-    return value
+            cached = _catalog_cache.get(key)
+            if cached and cached[0] > time.monotonic():
+                _catalog_cache.move_to_end(key)
+                return cached[1]
+            _catalog_cache.pop(key, None)
+            flight = _inflight.get(key)
+            if flight is None:
+                flight = [Event(), None, None]
+                _inflight[key] = flight
+                leader = True
+            else:
+                leader = False
+        if not leader:
+            flight[0].wait(timeout=REQUEST_TIMEOUT + 5)
+            if flight[2] is not None:
+                raise flight[2]
+            if flight[1] is not None:
+                return flight[1]
+            continue
+        try:
+            value = fetch()
+            flight[1] = value
+            if value:
+                with _cache_lock:
+                    _catalog_cache[key] = (time.monotonic() + ttl, value)
+                    _catalog_cache.move_to_end(key)
+                    if len(_catalog_cache) > 64:
+                        _catalog_cache.popitem(last=False)
+            return value
+        except BaseException as exc:
+            flight[2] = exc
+            raise
+        finally:
+            with _cache_lock:
+                _inflight.pop(key, None)
+            flight[0].set()
 
 
 def search_online(query: str) -> list[MediaItem]:
@@ -337,18 +499,19 @@ def _catalog_item(link, category: str) -> OnlineTitle | None:
     )
 
 
-def catalog_page(category: str, genre: str, region: str, year: str, page: int) -> CatalogPage:
-    """让在线片源组合筛选整座片库，保留它给出的筛选值和翻页状态。"""
-    return _cached(("catalog", category, genre, region, year, page),
-                   lambda: _catalog_page(category, genre, region, year, page), ttl=300)
+def catalog_page(category: str, genre: str, region: str, year: str, page: int, order: str = "3") -> CatalogPage:
+    """让在线片源组合筛选整座片库，保留它给出的筛选值、排序和翻页状态。"""
+    order_code = order if order in {"1", "2", "3", "4"} else "3"
+    return _cached(("catalog", category, genre, region, year, order_code, page),
+                   lambda: _catalog_page(category, genre, region, year, page, order_code), ttl=300)
 
 
-def _catalog_page(category: str, genre: str, region: str, year: str, number: int) -> CatalogPage:
+def _catalog_page(category: str, genre: str, region: str, year: str, number: int, order: str = "3") -> CatalogPage:
     channel = str(RECOMMENDATION_CHANNELS[category][0])
     # 上游用连字符分隔位置，取值里的连字符也必须转义。
     genre_code, region_code, year_code = (quote(value, safe="").replace("-", "%2D") for value in (genre, region, year))
-    address = f"{BASE_URL}show/{channel}-{genre_code}-{region_code}--{year_code}-3-{number}.html"
-    page = public_page(address, build_opener())
+    address = f"{BASE_URL}show/{channel}-{genre_code}-{region_code}--{year_code}-{order}-{number}.html"
+    page = public_page(address, _shared_opener())
     if not page.has_catalog_grid or not page.filter_links:
         raise OnlineCatalogError("在线片库暂时无法加载，请稍后重试。")
 
@@ -380,7 +543,7 @@ def recommendations(category: str) -> tuple[RecommendationShelf, ...]:
 def _recommendations(category: str) -> tuple[RecommendationShelf, ...]:
     is_home = category == "home"
     address = BASE_URL if is_home else f"{BASE_URL}channel/{RECOMMENDATION_CHANNELS[category][0]}.html"
-    page = public_page(address, build_opener())
+    page = public_page(address, _shared_opener())
     shelves = defaultdict(dict)
     for link in page.links:
         section = link["section"]
@@ -451,7 +614,8 @@ def _search(terms: tuple[str, ...]) -> tuple[OnlineTitle, ...]:
                     break
 
     if hits:
-        return tuple(item for _, item in sorted(hits.values(), key=lambda hit: -hit[0]))
+        ordered = tuple(item for _, item in sorted(hits.values(), key=lambda hit: -hit[0]))
+        return sort_online_results(ordered, " ".join(terms))
     if approximate:
         return tuple(replace(item, matched="fuzzy") for _, item in approximate)
     if not hits and error:
@@ -471,6 +635,46 @@ def _cached_titles():
         elif kind == "recommendations":
             for shelf in value:
                 yield from shelf.items
+        elif kind == "catalog":
+            yield from value.items
+
+
+def cached_online_titles() -> list[OnlineTitle]:
+    """返回当前缓存中去重后的在线片目，供搜索框零延迟拼音/首字母联想使用。"""
+    seen: dict[str, OnlineTitle] = {}
+    for item in _cached_titles():
+        if item.id not in seen:
+            seen[item.id] = item
+    return list(seen.values())
+
+
+def cached_trending_titles(limit: int = 8) -> list[OnlineTitle]:
+    """仅读取缓存中的首页/频道热播片目并跨分组轮询混排，绝不触发同步网络请求。"""
+    with _cache_lock:
+        now = time.monotonic()
+        home = _catalog_cache.get(("recommendations", "home"))
+        shelves = home[1] if home and home[0] > now else ()
+        if not shelves:
+            for key, (expires, value) in _catalog_cache.items():
+                if key[0] == "recommendations" and expires > now and value:
+                    shelves = value
+                    break
+    seen: dict[str, OnlineTitle] = {}
+    queues = [list(shelf.items) for shelf in shelves if shelf.items]
+    while queues and len(seen) < limit:
+        next_queues = []
+        for queue in queues:
+            while queue:
+                item = queue.pop(0)
+                if item.id not in seen:
+                    seen[item.id] = item
+                    break
+            if queue:
+                next_queues.append(queue)
+            if len(seen) >= limit:
+                break
+        queues = next_queues
+    return list(seen.values())
 
 
 def _search_page(query: str, token: str, client) -> list[OnlineTitle]:
@@ -530,11 +734,11 @@ def online_details(show: MediaItem) -> OnlineDetails:
     detail = DETAIL_PATH.fullmatch(uri.path)
     if not detail or uri.scheme != "https" or uri.netloc != HOST:
         raise OnlineCatalogError("在线影片地址无效。")
-    return _cached(("detail", show.address, show.title), lambda: _details(show, detail[1]))
+    return _cached(("detail", show.address, show.title), lambda: _details(show, detail[1]), ttl=300)
 
 
 def _details(show: MediaItem, work_id: str) -> OnlineDetails:
-    page = public_page(show.address, build_opener())
+    page = public_page(show.address, _shared_opener())
     fields = page.detail["fields"]
     rows = {}
     for chunks in fields.get("detail-info-row", []):

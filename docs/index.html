@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>ATP — 开源跨平台影院级影音播放器（macOS 原生 libmpv / Apple TV NAS SMB / Android TV / Windows）</title>
+  <meta name="description" content="ATP 是一款免费开源（MIT）的跨平台影院级影音播放器：macOS Apple Silicon 原生 Swift 客户端仅 35.6 MB 即内置全套 libmpv 硬解，免装 Homebrew 开箱即播；Apple TV 版原生直连局域网 SMB/NAS 与 TMDB 刮削；支持多路优选、去插播广告、跑马灯屏蔽与片单收藏。">
+  <meta name="keywords" content="ATP播放器,macOS开源视频播放器,Apple TV NAS播放器,tvOS SMB播放器,libmpv硬解,TMDB海报墙,免费开源影音播放器,Infuse替代,Android TV播放器,HLS去广告">
+  <link rel="canonical" href="https://893268818-cloud.github.io/ATP-Open/">
+  <link rel="alternate" hreflang="zh-CN" href="https://893268818-cloud.github.io/ATP-Open/">
+  <link rel="alternate" hreflang="en" href="https://893268818-cloud.github.io/ATP-Open/en/">
+  <link rel="alternate" hreflang="x-default" href="https://893268818-cloud.github.io/ATP-Open/">
+  <link rel="icon" type="image/png" href="favicon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ATP">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:title" content="ATP — 开源跨平台影院级影音播放器（macOS / Apple TV / Android TV / Windows）">
+  <meta property="og:description" content="macOS 原生 35.6 MB 内置 libmpv 硬解（免装 Homebrew，冷启动 73 MB 内存），Apple TV 原生直连 SMB/NAS 与 TMDB 刮削，支持收藏夹、多路优选与去广告。">
+  <meta property="og:url" content="https://893268818-cloud.github.io/ATP-Open/">
+  <meta property="og:image" content="https://893268818-cloud.github.io/ATP-Open/og-cover.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ATP 开源跨平台影院级影音播放器 macOS 首页预览">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ATP — 开源跨平台影院级影音播放器">
+  <meta name="twitter:description" content="macOS 原生 35.6 MB 内置 libmpv 硬解，Apple TV NAS/SMB + TMDB 海报墙，免费开源（MIT）。">
+  <meta name="twitter:image" content="https://893268818-cloud.github.io/ATP-Open/og-cover.jpg">
+
+  <link rel="stylesheet" href="site.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "ATP",
+    "alternateName": ["ATP Player", "ATP-Open", "ATP 开源影音播放器"],
+    "description": "免费开源的跨平台影院级影音播放器，覆盖 macOS 原生 Swift + 内置 libmpv、Apple TV（tvOS）SMB/NAS 与 TMDB 刮削、Android TV 与 Windows。",
+    "url": "https://893268818-cloud.github.io/ATP-Open/",
+    "downloadUrl": "https://github.com/893268818-cloud/ATP-Open/releases/download/v1.5.0/ATP-1.5.0-macOS-arm64.dmg",
+    "installUrl": "https://github.com/893268818-cloud/ATP-Open/releases/latest",
+    "softwareVersion": "1.5.0",
+    "fileSize": "35.6MB",
+    "applicationCategory": "MultimediaApplication",
+    "operatingSystem": "macOS 14+, tvOS 17+, Android TV 7.0+, Windows 10+",
+    "license": "https://opensource.org/licenses/MIT",
+    "isAccessibleForFree": true,
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "screenshot": [
+      "https://893268818-cloud.github.io/ATP-Open/screenshots/mac-home.jpg",
+      "https://893268818-cloud.github.io/ATP-Open/screenshots/mac-detail-series.jpg",
+      "https://893268818-cloud.github.io/ATP-Open/screenshots/mac-detail-movie.jpg",
+      "https://893268818-cloud.github.io/ATP-Open/screenshots/mac-player.jpg"
+    ],
+    "sameAs": [
+      "https://github.com/893268818-cloud/ATP-Open"
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "macOS 版安装后还需要额外安装 Homebrew 或 mpv 吗？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "不需要。自 v1.5.0 起，ATP.app 已将 libmpv.2.dylib 及其全部 50 个解码依赖动态库直接打包在应用包内，拖入「应用程序」即可直接硬解播放。只有使用离线下载功能时才按需安装 aria2 和 ffmpeg。"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "ATP 支持哪些视频格式、编码和字幕？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "macOS 端与 Apple TV 本地片库基于 libmpv 和 MPVKit，原生支持 MKV、MP4、MOV、TS、HLS（M3U8）、HEVC（H.265）、H.264、AV1 等封装与编码，并支持多音轨切换及内外挂 ASS / SRT 中文字幕。"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "没有配置 TMDB API Key 能正常使用吗？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "可以。片源搜索、多路自动优选、去插播广告、硬解播放、收藏夹、观看记录和离线下载都不依赖 TMDB Key；配置 TMDB v3 API Key 后会额外解锁 16:9 高清背景、透明 ClearLogo、分集剧照与演职员墙。"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Apple TV 版如何连接局域网 NAS 或 SMB 共享？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Apple TV（tvOS 17+）工程内置 AMSMB2 与局域网自动发现（Bonjour 与子网探测），添加 SMB/NAS 共享目录后会自动识别影视文件并通过 TMDB 刮削海报与简介，使用 MPVKit 硬件直解播放。"
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="./">
+        <img class="brand-icon" src="favicon.png" alt="ATP 图标" width="32" height="32">
+        <span>ATP</span>
+      </a>
+      <nav class="header-nav" aria-label="主导航">
+        <a href="#features">核心特性</a>
+        <a href="#platforms">多平台对比</a>
+        <a href="#download">下载安装</a>
+        <a href="#faq">常见问题</a>
+        <a href="https://github.com/893268818-cloud/ATP-Open" rel="noopener">GitHub</a>
+        <a class="nav-lang" href="en/" hreflang="en">English</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <div class="eyebrow"><span class="dot" aria-hidden="true"></span>v1.5.0 原生瘦身版发布 · MIT 免费开源</div>
+        <h1>为桌面与客厅打造的<br>原生影院级影音播放器</h1>
+        <p class="hero-lead">
+          支持 macOS、Apple TV（tvOS）、Android TV 与 Windows。macOS 原生 Swift 客户端仅 35.6 MB 即内置全套 libmpv 硬解，免装 Homebrew 开箱即播；Apple TV 版原生直连局域网 SMB/NAS 与 TMDB 海报墙。
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="https://github.com/893268818-cloud/ATP-Open/releases/download/v1.5.0/ATP-1.5.0-macOS-arm64.dmg">
+            下载 macOS 版 <span class="btn-sub">Apple Silicon · 35.6 MB</span>
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/893268818-cloud/ATP-Open" rel="noopener">
+            查看 GitHub 源码
+          </a>
+        </div>
+        <figure class="shot-frame" style="margin:0">
+          <img src="screenshots/mac-home.jpg" alt="ATP macOS 原生影音播放器无框 16:9 全景推荐首页与继续观看界面" width="1279" height="809" fetchpriority="high">
+        </figure>
+      </div>
+    </section>
+
+    <section class="stats-section" aria-label="核心性能指标">
+      <div class="wrap stats-grid">
+        <div class="stat-card">
+          <div class="stat-val">35.6<span>MB</span></div>
+          <div class="stat-label">macOS DMG 压缩体积（较 Electron / QtWebEngine 缩小 85%）</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">~73<span>MB</span></div>
+          <div class="stat-label">片库冷启动物理内存，退回片库即时释放显存</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">50<span>libs</span></div>
+          <div class="stat-label">内置重定位 libmpv 全套解码库，免装 Homebrew</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">4<span>端</span></div>
+          <div class="stat-label">覆盖 macOS、Apple TV、Android TV 与 Windows</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <header class="section-head">
+          <h2>少一分冗余，多一分影院沉浸</h2>
+          <p>从原生 Swift 渲染架构到每一处连续曲率圆角与渐隐边界，全部围绕快速选片、低资源占用和纯净观影打磨。</p>
+        </header>
+
+        <div class="story-list">
+          <article class="story">
+            <div class="story-media">
+              <img src="screenshots/mac-detail-series.jpg" alt="ATP 剧集全景影院详情页，展示透明 ClearLogo 与 16:9 分集剧照" width="1279" height="809" loading="lazy">
+            </div>
+            <div class="story-copy">
+              <span class="story-kicker">Cinema Metadata &amp; Watchlist</span>
+              <h3>全景影院详情页与一键收藏</h3>
+              <p>接入 TMDB 影院增强后自动呈现 16:9 高清背景、透明 ClearLogo、分集剧照与演职员头像墙；全站横向片排隐藏滚动条并采用双侧动态渐隐。</p>
+              <ul class="story-points">
+                <li>支持在线片源与本地片库一键加入「我的收藏」，SQLite 本地持久化</li>
+                <li>悬停意图预取 + 1:1 骨架屏，切页与返回首页首帧即显无跳变</li>
+                <li>完整记录单集进度、已看状态与持久化搜索历史</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="story reverse">
+            <div class="story-media">
+              <img src="screenshots/mac-player.jpg" alt="ATP macOS 原生 libmpv 硬件解码播放器与液态玻璃悬浮播控栏" width="1280" height="803" loading="lazy">
+            </div>
+            <div class="story-copy">
+              <span class="story-kicker">Native libmpv &amp; Clean Playback</span>
+              <h3>多路画质优选与双重去广告</h3>
+              <p>播放内核基于内置 libmpv 与 VideoToolbox 硬件解码，窗口与全屏模式下控制栏静置 2.5 秒自动隐藏，专注画面本身。</p>
+              <ul class="story-points">
+                <li>并发探测真实分辨率与下载速率，绕开虚标高画质慢源</li>
+                <li>自动过滤 HLS 插播广告切片，支持 GPU 零拷贝识别遮罩顶部黑边跑马灯</li>
+                <li>播放退出立即销毁视频上下文，不持续霸占系统内存与显存</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="story">
+            <div class="story-media">
+              <img src="screenshots/mac-detail-movie.jpg" alt="ATP 电影详情页与演职员头像墙及一键收藏按钮" width="1279" height="809" loading="lazy">
+            </div>
+            <div class="story-copy">
+              <span class="story-kicker">Apple TV &amp; Home NAS</span>
+              <h3>客厅 Apple TV 直连家庭 SMB / NAS</h3>
+              <p>Apple TV 端基于 SwiftUI、MPVKit 与 AMSMB2 原生开发，同时兼顾在线影院增强与家庭局域网 NAS 片库播放。</p>
+              <ul class="story-points">
+                <li>Bonjour + 子网探测自动发现局域网 SMB/NAS 共享目录</li>
+                <li>自动解析影视目录与 TMDB 刮削海报墙，直解 MKV / HEVC 多音轨</li>
+                <li>内嵌 NotoSansSC 中文字体，高质量渲染内外挂 ASS / SRT 字幕</li>
+              </ul>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="platforms">
+      <div class="wrap">
+        <header class="section-head">
+          <h2>多平台能力对比</h2>
+          <p>不同终端采用最契合各自系统的原生方案，源代码统一托管并遵循 MIT 协议开源。</p>
+        </header>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>平台</th>
+                <th>技术架构</th>
+                <th>在线片源与去广告</th>
+                <th>本地 / NAS 片库</th>
+                <th>硬件解码与字幕</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>macOS 14+</strong></td>
+                <td>原生 Swift + WKWebView + 内置 libmpv</td>
+                <td>支持多路优选、去插播广告、跑马灯遮罩、收藏夹、离线下载</td>
+                <td>支持本地文件夹与播放列表索引</td>
+                <td>VideoToolbox 硬解，多音轨与内外挂字幕</td>
+              </tr>
+              <tr>
+                <td><strong>Apple TV (tvOS 17+)</strong></td>
+                <td>原生 SwiftUI + AVKit + MPVKit + AMSMB2</td>
+                <td>支持遥控器影院浏览、拼音搜索、自动选线、续播</td>
+                <td>支持局域网 SMB/NAS 自动发现与 TMDB 刮削</td>
+                <td>MPVKit 硬解 MKV/HEVC，内嵌字体 ASS/SRT</td>
+              </tr>
+              <tr>
+                <td><strong>Android TV 7.0+</strong></td>
+                <td>原生 Kotlin Android TV 客户端</td>
+                <td>支持方向键筛选、选集、换源与播放续播</td>
+                <td>—</td>
+                <td>原生流媒体播放</td>
+              </tr>
+              <tr>
+                <td><strong>Windows x64</strong></td>
+                <td>Python 桌面端 + 一键安装器</td>
+                <td>支持在线片源与离线下载</td>
+                <td>支持本地文件夹与全文检索</td>
+                <td>MPV / 流媒体播放</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="download">
+      <div class="wrap">
+        <header class="section-head">
+          <h2>下载与源码构建</h2>
+          <p>所有发行包与 SHA-256 校验值均直接发布在 GitHub Releases。</p>
+        </header>
+        <div class="download-grid">
+          <div class="download-card">
+            <h3>macOS（Apple Silicon · 推荐）</h3>
+            <p>下载 35.6 MB DMG 镜像，将 <code>ATP.app</code> 拖入「应用程序」即可观看，无需安装 Homebrew 或 mpv。如需离线下载，按需执行 <code>brew install aria2 ffmpeg</code>。</p>
+            <div class="download-actions">
+              <a class="btn btn-primary" href="https://github.com/893268818-cloud/ATP-Open/releases/download/v1.5.0/ATP-1.5.0-macOS-arm64.dmg">下载 v1.5.0 DMG</a>
+              <a class="btn btn-ghost" href="https://github.com/893268818-cloud/ATP-Open/releases/latest" rel="noopener">查看校验值与历史版本</a>
+            </div>
+          </div>
+          <div class="download-card">
+            <h3>Apple TV / Android TV / 源码构建</h3>
+            <p>克隆仓库即可用 Xcode 编译 tvOS 工程、Gradle 编译 Android TV APK，或一键重建 macOS 原生镜像。</p>
+            <pre class="code-block"><code>git clone https://github.com/893268818-cloud/ATP-Open.git
+cd ATP-Open
+./macOS/scripts/build_mac_app.sh</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="wrap">
+        <header class="section-head">
+          <h2>常见问题</h2>
+          <p>关于安装包、解码格式、TMDB 增强与局域网 NAS 连接的高频解答。</p>
+        </header>
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>macOS 版安装后还需要额外安装 Homebrew 或 mpv 吗？</summary>
+            <p>不需要。自 v1.5.0 起，ATP.app 已将 libmpv.2.dylib 及其全部 50 个解码依赖动态库直接打包在应用包内，拖入「应用程序」即可直接硬解播放。只有使用离线下载功能时才按需安装 aria2 和 ffmpeg。</p>
+          </details>
+          <details class="faq-item">
+            <summary>ATP 支持哪些视频格式、编码和字幕？</summary>
+            <p>macOS 端与 Apple TV 本地片库基于 libmpv 和 MPVKit，原生支持 MKV、MP4、MOV、TS、HLS（M3U8）、HEVC（H.265）、H.264、AV1 等封装与编码，并支持多音轨切换及内外挂 ASS / SRT 中文字幕。</p>
+          </details>
+          <details class="faq-item">
+            <summary>没有配置 TMDB API Key 能正常使用吗？</summary>
+            <p>可以。片源搜索、多路自动优选、去插播广告、硬解播放、收藏夹、观看记录和离线下载都不依赖 TMDB Key；配置 TMDB v3 API Key 后会额外解锁 16:9 高清背景、透明 ClearLogo、分集剧照与演职员墙。</p>
+          </details>
+          <details class="faq-item">
+            <summary>Apple TV 版如何连接局域网 NAS 或 SMB 共享？</summary>
+            <p>Apple TV（tvOS 17+）工程内置 AMSMB2 与局域网自动发现（Bonjour 与子网探测），添加 SMB/NAS 共享目录后会自动识别影视文件并通过 TMDB 刮削海报与简介，使用 MPVKit 硬件直解播放。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span>ATP — 开源跨平台影院级影音播放器（MIT License）</span>
+      <div class="footer-links">
+        <a href="https://github.com/893268818-cloud/ATP-Open" rel="noopener">GitHub 仓库</a>
+        <a href="https://github.com/893268818-cloud/ATP-Open/releases" rel="noopener">版本发布</a>
+        <a href="https://github.com/893268818-cloud/ATP-Open/issues" rel="noopener">问题反馈</a>
+        <a href="en/" hreflang="en">English Version</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

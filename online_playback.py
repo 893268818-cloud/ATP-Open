@@ -2,12 +2,37 @@ import json
 import time
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 
 from keke_online import EPISODE_PATH, HOST, PAGE_LIMIT, OnlineCatalogError, exposed_media
 from media_catalog import MediaItem
+
+
+_probe_profile: QWebEngineProfile | None = None
+
+
+def _shared_probe_profile() -> QWebEngineProfile:
+    """所有并发探测复用同一个轻量无痕 Profile，避免每路探测各自拉起独立 Chromium 缓存与进程。"""
+    global _probe_profile
+    if _probe_profile is None:
+        app = QCoreApplication.instance()
+        profile = QWebEngineProfile(app)
+        profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
+        profile.setHttpCacheMaximumSize(4 * 1024 * 1024)
+        profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
+        profile.downloadRequested.connect(lambda request: request.cancel())
+        _probe_profile = profile
+    return _probe_profile
+
+
+def clear_probe_cache():
+    """探测结束、退回片库或退出程序时立即清理无痕探测缓存与 Cookie，及时归还内存。"""
+    if _probe_profile is not None:
+        _probe_profile.clearHttpCache()
+        _probe_profile.clearAllVisitedLinks()
+        _probe_profile.cookieStore().deleteAllCookies()
 
 
 class OnlinePlayback(QObject):
@@ -18,12 +43,15 @@ class OnlinePlayback(QObject):
         super().__init__(parent)
         self.network = QNetworkAccessManager(self)
         self.reply = None
-        self.profile = QWebEngineProfile(self)
-        self.profile.downloadRequested.connect(lambda request: request.cancel())
+        self.profile = _shared_probe_profile()
         self.page = QWebEnginePage(self.profile, self)
-        self.page.settings().setAttribute(
-            QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, True
-        )
+        settings = self.page.settings()
+        settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, True)
+        # 探测页只需等待播放器脚本就绪，不下载页面海报与图片，大幅降低探测内存与带宽占用
+        settings.setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, False)
         self.page.renderProcessTerminated.connect(self._terminated)
         self.timer = QTimer(self)
         self.timer.setInterval(300)

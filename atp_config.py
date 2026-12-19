@@ -3,10 +3,6 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication
-
 
 APP_NAME = "ATP"
 ROOT = Path(__file__).resolve().parent
@@ -48,7 +44,11 @@ def find_tool(name: str) -> str | None:
     return None
 
 
-def create_application() -> QApplication:
+def create_application():
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import QApplication
+
     if sys.platform == "darwin":
         from mac_video import configure_graphics
 
